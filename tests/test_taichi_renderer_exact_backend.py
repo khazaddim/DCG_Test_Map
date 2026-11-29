@@ -157,6 +157,56 @@ def test_profiling_main_routes_vulkan_option(monkeypatch) -> None:
     assert "experimental Vulkan float32" in received["title"]
 
 
+@pytest.mark.parametrize(
+    "argv",
+    (
+        ["--taichi-cpu-threads", "8"],
+        ["--taichi-exact-tests", "--taichi-cpu-threads", "0"],
+        ["--taichi-exact-tests", "--taichi-cpu-threads", "-1"],
+        ["--taichi-vulkan-float32", "--taichi-cpu-threads", "8"],
+    ),
+)
+def test_cpu_thread_option_rejects_invalid_combinations(argv) -> None:
+    with pytest.raises(SystemExit):
+        town_hot_reload_profiling.parse_args(argv)
+
+
+def test_eight_thread_cpu_backend_and_profiling_routing(monkeypatch) -> None:
+    fixture, entries, expected_edges = projected_fixture()
+    fake_ti = FakeTaichi()
+    install_fake_evaluator(monkeypatch, SimpleNamespace(
+        ti=fake_ti, evaluate=lambda *_args: FakeEvaluation(expected_edges, fallback_pairs=1),
+    ))
+    backend = taichi_exact_backend.TaichiExactBackend(cpu_threads=8)
+    result = OverlapDepthSorter(exact_test_backend=backend).sort(entries, fixture.frame)
+    assert fake_ti.init_options["arch"] is fake_ti.cpu
+    assert fake_ti.init_options["default_fp"] is fake_ti.f64
+    assert fake_ti.init_options["cpu_max_num_threads"] == 8
+    assert result.sort_stats is not None
+    assert result.sort_stats.exact_backend == "mixed"
+    assert "up to 8 threads" in result.sort_stats.backend_diagnostic
+    assert "unsupported pair" in result.sort_stats.backend_diagnostic
+
+    received = {}
+    context = SimpleNamespace(
+        viewport=SimpleNamespace(initialize=lambda **kwargs: received.update(kwargs)), running=False,
+    )
+    panel = SimpleNamespace(shutdown=lambda: None)
+    monkeypatch.setattr(town_hot_reload_profiling.dcg, "Context", lambda: context)
+    monkeypatch.setattr(
+        taichi_exact_backend, "TaichiExactBackend",
+        lambda **kwargs: received.update(kwargs) or backend,
+    )
+    monkeypatch.setattr(
+        town_hot_reload_profiling, "build_ui",
+        lambda _context, **kwargs: (received.update(kwargs) or object(), panel),
+    )
+    town_hot_reload_profiling.main(argv=["--taichi-exact-tests", "--taichi-cpu-threads", "8"])
+    assert received["cpu_threads"] == 8
+    assert received["exact_test_backend"] is backend
+    assert "up to 8 threads" in received["title"]
+
+
 @pytest.mark.parametrize("argv,expected", (([], True), (["--no-reuse-camera-transforms"], False)))
 def test_profiling_main_routes_camera_transform_option(monkeypatch, argv, expected) -> None:
     received = {}
@@ -194,6 +244,7 @@ def test_taichi_backend_reports_mixed_pair_counts_and_reuses_runtime(monkeypatch
     second_stats = second.sort_stats
 
     assert fake_ti.init_calls == 1
+    assert fake_ti.init_options["cpu_max_num_threads"] == 1
     assert evaluate_calls == 2
     assert first_stats is not None and second_stats is not None
     assert first_stats.exact_backend == "mixed"

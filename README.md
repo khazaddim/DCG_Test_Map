@@ -88,6 +88,17 @@ For example:
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-exact-tests
 ```
 
+For up to eight CPU threads, add `--taichi-cpu-threads 8`:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+Only exact overlap tests use these threads. The profiling panel records the
+requested maximum thread count in its diagnostic; compare warm exact-test and
+total rebuild times at matching views, since extra threads can also add overhead.
+The thread option requires `--taichi-exact-tests` and cannot be used with Vulkan.
+
 The same option is available for Town, Cave, Complex Cave, Trippy Cave,
 Volcano Cave, Frozen Temple, and Organic Frozen Temple. Python remains the
 default; omit the option to return to the existing Python exact-test path.

@@ -18,9 +18,14 @@ from Animation.draw_in_window_3d_framework.scene import (
 class TaichiExactBackend:
     """Initialize Taichi once and fall back to complete Python batches on backend failure."""
 
-    def __init__(self, *, vulkan_float32: bool = False) -> None:
+    def __init__(self, *, vulkan_float32: bool = False, cpu_threads: int = 1) -> None:
+        if cpu_threads < 1:
+            raise ValueError("cpu_threads must be positive")
+        if vulkan_float32 and cpu_threads != 1:
+            raise ValueError("cpu_threads cannot be used with Vulkan")
         self._evaluator = None
         self._vulkan_float32 = vulkan_float32
+        self._cpu_threads = cpu_threads
         self._taichi_errors: tuple[type[BaseException], ...] = ()
         self._disabled_diagnostic = ""
         self._initialization_ns = 0
@@ -49,7 +54,7 @@ class TaichiExactBackend:
         if vulkan_float32:
             self._taichi_errors += (RuntimeError,)
         try:
-            options = {} if vulkan_float32 else {"cpu_max_num_threads": 1}
+            options = {} if vulkan_float32 else {"cpu_max_num_threads": cpu_threads}
             arch = evaluator.ti.vulkan if vulkan_float32 else evaluator.ti.cpu
             evaluator.ti.init(
                 arch=arch,
@@ -180,6 +185,9 @@ class TaichiExactBackend:
         if self._vulkan_float32:
             warning = "Experimental Vulkan float32: overlap ordering may be inaccurate"
             diagnostic = f"{warning}; {diagnostic}" if diagnostic else warning
+        elif self._cpu_threads != 1:
+            mode = f"Taichi CPU: up to {self._cpu_threads} threads"
+            diagnostic = f"{mode}; {diagnostic}" if diagnostic else mode
         return ExactTestOutcome(
             edges=edges,
             exact_backend=(

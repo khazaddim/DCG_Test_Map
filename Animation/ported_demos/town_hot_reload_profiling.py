@@ -37,11 +37,22 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="experimental Vulkan GPU exact tests; float32 can produce incorrect ordering",
     )
     parser.add_argument(
+        "--taichi-cpu-threads",
+        type=int,
+        help="maximum Taichi CPU threads (requires --taichi-exact-tests; default: 1)",
+    )
+    parser.add_argument(
         "--no-reuse-camera-transforms",
         action="store_true",
         help="use repeated world-to-camera transforms for projection comparison",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.taichi_cpu_threads is not None:
+        if not args.taichi_exact_tests:
+            parser.error("--taichi-cpu-threads requires --taichi-exact-tests")
+        if args.taichi_cpu_threads < 1:
+            parser.error("--taichi-cpu-threads must be positive")
+    return args
 
 
 def build_ui(
@@ -76,9 +87,14 @@ def main(
     if args.taichi_exact_tests or args.taichi_vulkan_float32:
         from Animation.ported_demos.taichi_exact_backend import TaichiExactBackend
 
-        exact_test_backend = TaichiExactBackend(vulkan_float32=args.taichi_vulkan_float32)
+        cpu_threads = args.taichi_cpu_threads if args.taichi_cpu_threads is not None else 1
+        exact_test_backend = TaichiExactBackend(
+            vulkan_float32=args.taichi_vulkan_float32, cpu_threads=cpu_threads,
+        )
         if args.taichi_vulkan_float32:
             title += " - experimental Vulkan float32"
+        elif cpu_threads != 1:
+            title += f" - Taichi CPU up to {cpu_threads} threads"
 
     context = dcg.Context()
     context.viewport.initialize(
