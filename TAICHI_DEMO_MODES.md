@@ -208,6 +208,7 @@ one of these launchers in `Animation\ported_demos`:
 - [Trippy Cave](Animation/ported_demos/trippy_cave_hot_reload_profiling.py)
 - [Volcano Cave](Animation/ported_demos/volcano_cave_hot_reload_profiling.py)
 - [Frozen Temple](Animation/ported_demos/frozen_temple_hot_reload_profiling.py)
+- [Wizard Room](Animation/ported_demos/wizard_room_hot_reload_profiling.py)
 
 All use the same backend options. `--no-reuse-camera-transforms` is a
 separate CPU projection comparison, not another Taichi backend.

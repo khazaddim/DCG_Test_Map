@@ -410,6 +410,20 @@ appearance and movement. Both frozen temples reuse the stateless faceted-prop
 builder in [the cave geometry helpers](Animation/ported_demos/cave_geometry.py);
 each world still owns its materials, placements, and reload flags.
 
+### Wizard Room
+
+Run the [Wizard Room launcher](Animation/ported_demos/wizard_room_hot_reload_profiling.py):
+
+```powershell
+.\.venv\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py
+```
+
+It loads [the open-room world](Animation/ported_demos/open_room_hot_reload_world.py),
+a four-wall, open-ceiling wizard's room with furniture and a textured rug,
+through the shared profiling host. The town host's `WORLD_MODULE_NAME` switch
+is no longer needed to profile it. Profiling output goes to gitignored
+`profiling-output\wizard-room\`.
+
 ## Interactive town CPU profiling
 
 Run the [profiling town](Animation/ported_demos/town_hot_reload_profiling.py):
