@@ -145,6 +145,7 @@ class ProfilingPanel:
             sample = samples[-1]
             counts = sample["counters"]
             sort = counts["sort_stats"] or {}
+            projection = counts.get("projection_stats", {})
             self.counters.value = (
                 f"Strategy: {sample['strategy']} | packets {counts['packet_count']} | "
                 f"projected {counts['projected_count']} | emitted {counts['emitted_count']}\n"
@@ -160,6 +161,27 @@ class ProfilingPanel:
                 f"init {sort.get('backend_initialization_ns', 0) / 1e6:.2f} ms | "
                 f"first use {sort.get('backend_first_use_ns', 0) / 1e6:.2f} ms"
             )
+            self.counters.value += (
+                f"\nProjection backend: {projection.get('backend', 'python')} | "
+                f"Taichi polygons {projection.get('accelerated_count', 0)} | "
+                f"Python packets {projection.get('python_count', 0)} | "
+                f"fallback polygons {projection.get('fallback_count', 0)} | "
+                f"init {projection.get('initialization_ns', 0) / 1e6:.2f} ms | "
+                f"first use {projection.get('first_use_ns', 0) / 1e6:.2f} ms"
+            )
+            if projection.get("diagnostic"):
+                self.counters.value += "\n" + projection["diagnostic"]
+            if sort.get("broad_phase_backend", "python") != "python" or sort.get("broad_phase_diagnostic"):
+                self.counters.value += (
+                    f"\nBroad phase backend: {sort.get('broad_phase_backend', 'python')} | "
+                    f"Taichi candidates {sort.get('broad_phase_taichi_count', 0)} | "
+                    f"Python candidates {sort.get('broad_phase_python_count', 0)} | "
+                    f"fallback candidates {sort.get('broad_phase_fallback_count', 0)} | "
+                    f"init {sort.get('broad_phase_initialization_ns', 0) / 1e6:.2f} ms | "
+                    f"first use {sort.get('broad_phase_first_use_ns', 0) / 1e6:.2f} ms"
+                )
+                if sort.get("broad_phase_diagnostic"):
+                    self.counters.value += "\n" + sort["broad_phase_diagnostic"]
             if sort.get("backend_diagnostic"):
                 self.counters.value += "\n" + sort["backend_diagnostic"]
             total = summaries["total_rebuild"]

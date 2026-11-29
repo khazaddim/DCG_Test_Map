@@ -79,6 +79,44 @@ def test_default_profiling_option_keeps_python_backend_without_initializing_taic
     assert not town_hot_reload_profiling.parse_args([]).no_reuse_camera_transforms
     assert town_hot_reload_profiling.parse_args(["--no-reuse-camera-transforms"]).no_reuse_camera_transforms
     assert OverlapDepthSorter().exact_test_backend is None
+    context = SimpleNamespace(viewport=SimpleNamespace(initialize=lambda **_kwargs: None), running=False)
+    panel = SimpleNamespace(shutdown=lambda: None)
+    monkeypatch.setattr(town_hot_reload_profiling.dcg, "Context", lambda: context)
+    monkeypatch.setattr(
+        town_hot_reload_profiling, "build_ui",
+        lambda _context, **_kwargs: (object(), panel),
+    )
+    town_hot_reload_profiling.main(argv=[])
+
+
+def test_cpu_stage_options_are_independent_and_share_thread_configuration() -> None:
+    projection = town_hot_reload_profiling.parse_args(
+        ["--taichi-projection", "--taichi-cpu-threads", "8"],
+    )
+    broad_phase = town_hot_reload_profiling.parse_args(
+        ["--taichi-broad-phase", "--taichi-cpu-threads", "4"],
+    )
+    combined = town_hot_reload_profiling.parse_args(
+        ["--taichi-projection", "--taichi-broad-phase", "--taichi-exact-tests"],
+    )
+    assert projection.taichi_projection and projection.taichi_cpu_threads == 8
+    assert broad_phase.taichi_broad_phase and broad_phase.taichi_cpu_threads == 4
+    assert combined.taichi_projection and combined.taichi_broad_phase and combined.taichi_exact_tests
+
+
+@pytest.mark.parametrize(
+    "argv",
+    (
+        ["--taichi-cpu-threads", "8"],
+        ["--taichi-projection", "--taichi-vulkan-float32"],
+        ["--taichi-broad-phase", "--taichi-vulkan-float32"],
+        ["--taichi-projection", "--taichi-cpu-threads", "0"],
+        ["--taichi-broad-phase", "--taichi-cpu-threads", "-1"],
+    ),
+)
+def test_cpu_stage_options_reject_invalid_combinations(argv) -> None:
+    with pytest.raises(SystemExit):
+        town_hot_reload_profiling.parse_args(argv)
 
 
 def test_vulkan_backend_uses_float32_and_identifies_experimental_mode(monkeypatch) -> None:
@@ -155,6 +193,51 @@ def test_profiling_main_routes_vulkan_option(monkeypatch) -> None:
     assert received["vulkan_float32"] is True
     assert received["exact_test_backend"] is backend
     assert "experimental Vulkan float32" in received["title"]
+
+
+def test_cpu_stages_share_one_launch_runtime(monkeypatch) -> None:
+    from Animation.ported_demos import taichi_stage_backend
+
+    calls = []
+    runtime = object()
+    exact = object()
+    projection = object()
+    broad_phase = object()
+    context = SimpleNamespace(
+        viewport=SimpleNamespace(initialize=lambda **kwargs: calls.append(("viewport", kwargs))),
+        running=False,
+    )
+    panel = SimpleNamespace(shutdown=lambda: None)
+    monkeypatch.setattr(town_hot_reload_profiling.dcg, "Context", lambda: context)
+    monkeypatch.setattr(taichi_exact_backend, "TaichiRuntime", lambda **kwargs: calls.append(("runtime", kwargs)) or runtime)
+    monkeypatch.setattr(taichi_exact_backend, "TaichiExactBackend", lambda **kwargs: calls.append(("exact", kwargs)) or exact)
+    monkeypatch.setattr(
+        taichi_stage_backend, "TaichiProjectionBackend",
+        lambda value: calls.append(("projection", value)) or projection,
+    )
+    monkeypatch.setattr(
+        taichi_stage_backend, "TaichiBroadPhaseBackend",
+        lambda value: calls.append(("broad", value)) or broad_phase,
+    )
+    monkeypatch.setattr(
+        town_hot_reload_profiling, "build_ui",
+        lambda _context, **kwargs: calls.append(("build_ui", kwargs)) or (object(), panel),
+    )
+
+    town_hot_reload_profiling.main(argv=[
+        "--taichi-exact-tests", "--taichi-projection", "--taichi-broad-phase",
+        "--taichi-cpu-threads", "8",
+    ])
+
+    assert [kind for kind, _ in calls].count("runtime") == 1
+    assert calls[[kind for kind, _ in calls].index("runtime")][1]["cpu_threads"] == 8
+    assert calls[[kind for kind, _ in calls].index("exact")][1]["runtime"] is runtime
+    assert calls[[kind for kind, _ in calls].index("projection")][1] is runtime
+    assert calls[[kind for kind, _ in calls].index("broad")][1] is runtime
+    build_options = calls[[kind for kind, _ in calls].index("build_ui")][1]
+    assert build_options["exact_test_backend"] is exact
+    assert build_options["projection_backend"] is projection
+    assert build_options["broad_phase_backend"] is broad_phase
 
 
 @pytest.mark.parametrize(
@@ -360,11 +443,15 @@ def test_backend_instance_survives_world_reload(monkeypatch, tmp_path) -> None:
         SimpleNamespace(ti=fake_ti, evaluate=lambda *_args: None),
     )
     backend = taichi_exact_backend.TaichiExactBackend()
+    projection_backend = object()
+    broad_phase_backend = object()
     context = dcg.Context()
     controller, panel = town_hot_reload_profiling.build_ui(
         context,
         world_module=town_hot_reload_world,
         exact_test_backend=backend,
+        projection_backend=projection_backend,
+        broad_phase_backend=broad_phase_backend,
         reuse_camera_transforms=False,
         output_directory=tmp_path,
     )
@@ -377,6 +464,8 @@ def test_backend_instance_survives_world_reload(monkeypatch, tmp_path) -> None:
     assert controller.reload_status.value == "Reloaded world definition."
     assert controller.viewport.renderer.sorter is sorter
     assert sorter.exact_test_backend is backend
+    assert sorter.broad_phase_backend is broad_phase_backend
+    assert controller.viewport.renderer.projection_backend is projection_backend
     assert not controller.viewport.renderer.reuse_camera_transforms
     assert fake_ti.init_calls == 1
     panel.window.delete_item()

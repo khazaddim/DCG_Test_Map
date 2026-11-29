@@ -17,7 +17,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from Animation.draw_in_window_3d_framework.profiling import RenderTelemetry
 from Animation.draw_in_window_3d_framework.profiling_panel import ProfilingPanel
-from Animation.draw_in_window_3d_framework.scene import ExactTestBackend
+from Animation.draw_in_window_3d_framework.scene import BroadPhaseBackend, ExactTestBackend
+from Animation.draw_in_window_3d_framework.renderer import ProjectionBackend
 from Animation.ported_demos import town_hot_reload as host
 
 USE_SWEEP_AND_PRUNE = host.USE_SWEEP_AND_PRUNE
@@ -37,9 +38,19 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="experimental Vulkan GPU exact tests; float32 can produce incorrect ordering",
     )
     parser.add_argument(
+        "--taichi-projection",
+        action="store_true",
+        help="opt in to Taichi CPU projection/clipping for supported solid polygons",
+    )
+    parser.add_argument(
+        "--taichi-broad-phase",
+        action="store_true",
+        help="opt in to Taichi CPU sweep-and-prune candidate generation",
+    )
+    parser.add_argument(
         "--taichi-cpu-threads",
         type=int,
-        help="maximum Taichi CPU threads (requires --taichi-exact-tests; default: 1)",
+        help="maximum Taichi CPU threads (requires a Taichi CPU stage; default: 1)",
     )
     parser.add_argument(
         "--no-reuse-camera-transforms",
@@ -47,9 +58,16 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="use repeated world-to-camera transforms for projection comparison",
     )
     args = parser.parse_args(argv)
+    cpu_stage_selected = (
+        args.taichi_exact_tests or args.taichi_projection or args.taichi_broad_phase
+    )
+    if args.taichi_vulkan_float32 and (args.taichi_projection or args.taichi_broad_phase):
+        parser.error("--taichi-vulkan-float32 cannot be combined with Taichi CPU projection or broad phase")
     if args.taichi_cpu_threads is not None:
-        if not args.taichi_exact_tests:
-            parser.error("--taichi-cpu-threads requires --taichi-exact-tests")
+        if not cpu_stage_selected:
+            parser.error("--taichi-cpu-threads requires at least one Taichi CPU stage")
+        if args.taichi_vulkan_float32:
+            parser.error("--taichi-cpu-threads cannot be combined with --taichi-vulkan-float32")
         if args.taichi_cpu_threads < 1:
             parser.error("--taichi-cpu-threads must be positive")
     return args
@@ -59,12 +77,19 @@ def build_ui(
     context: dcg.Context, *, world_module: ModuleType | None = None,
     output_directory: Path = REPO_ROOT / "profiling-output" / "town",
     exact_test_backend: ExactTestBackend | None = None,
+    broad_phase_backend: BroadPhaseBackend | None = None,
+    projection_backend: ProjectionBackend | None = None,
     reuse_camera_transforms: bool = True,
 ) -> tuple[host.HotReloadTownController, ProfilingPanel]:
-    telemetry = RenderTelemetry(enabled=exact_test_backend is not None)
+    telemetry = RenderTelemetry(enabled=any((
+        exact_test_backend is not None,
+        broad_phase_backend is not None,
+        projection_backend is not None,
+    )))
     controller = host.build_ui(
         context, telemetry=telemetry, use_sweep_and_prune=USE_SWEEP_AND_PRUNE,
         primary=False, world_module=world_module, exact_test_backend=exact_test_backend,
+        broad_phase_backend=broad_phase_backend, projection_backend=projection_backend,
         reuse_camera_transforms=reuse_camera_transforms,
     )
     panel = ProfilingPanel(
@@ -83,18 +108,56 @@ def main(
     argv: Sequence[str] | None = None,
 ) -> None:
     args = parse_args(argv)
+    cpu_threads = args.taichi_cpu_threads if args.taichi_cpu_threads is not None else 1
+    cpu_stages_selected = (
+        args.taichi_exact_tests or args.taichi_projection or args.taichi_broad_phase
+    )
+    runtime = None
     exact_test_backend = None
+    projection_backend = None
+    broad_phase_backend = None
+    if cpu_stages_selected or args.taichi_vulkan_float32:
+        from Animation.ported_demos.taichi_exact_backend import TaichiRuntime
+
+        runtime = TaichiRuntime(
+            vulkan_float32=args.taichi_vulkan_float32,
+            cpu_threads=cpu_threads,
+        )
     if args.taichi_exact_tests or args.taichi_vulkan_float32:
         from Animation.ported_demos.taichi_exact_backend import TaichiExactBackend
 
-        cpu_threads = args.taichi_cpu_threads if args.taichi_cpu_threads is not None else 1
         exact_test_backend = TaichiExactBackend(
-            vulkan_float32=args.taichi_vulkan_float32, cpu_threads=cpu_threads,
+            vulkan_float32=args.taichi_vulkan_float32,
+            cpu_threads=cpu_threads,
+            runtime=runtime,
         )
+    if args.taichi_projection or args.taichi_broad_phase:
+        from Animation.ported_demos.taichi_stage_backend import (
+            TaichiBroadPhaseBackend,
+            TaichiProjectionBackend,
+        )
+
+        if runtime is None:
+            raise RuntimeError("Taichi CPU stage selection did not create its shared runtime")
+        if args.taichi_projection:
+            projection_backend = TaichiProjectionBackend(runtime)
+        if args.taichi_broad_phase:
+            broad_phase_backend = TaichiBroadPhaseBackend(runtime)
+
+    if args.taichi_exact_tests or args.taichi_vulkan_float32:
         if args.taichi_vulkan_float32:
             title += " - experimental Vulkan float32"
         elif cpu_threads != 1:
             title += f" - Taichi CPU up to {cpu_threads} threads"
+    selected_stages = [
+        stage for enabled, stage in (
+            (args.taichi_projection, "projection"),
+            (args.taichi_broad_phase, "broad phase"),
+            (args.taichi_exact_tests, "exact tests"),
+        ) if enabled
+    ]
+    if selected_stages and not args.taichi_vulkan_float32:
+        title += " - Taichi CPU " + ", ".join(selected_stages)
 
     context = dcg.Context()
     context.viewport.initialize(
@@ -106,6 +169,8 @@ def main(
         world_module=world_module,
         output_directory=output_directory,
         exact_test_backend=exact_test_backend,
+        projection_backend=projection_backend,
+        broad_phase_backend=broad_phase_backend,
         reuse_camera_transforms=not args.no_reuse_camera_transforms,
     )
     try:

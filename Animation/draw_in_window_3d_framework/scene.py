@@ -234,6 +234,7 @@ class ProjectedRenderEntry:
     billboard: bool = False
     source_id: int | None = None
     horizontal_plane: float | None = None
+    projection_accelerated: bool = False
 
 
 @dataclass(frozen=True)
@@ -317,6 +318,17 @@ class SortStats:
     backend_diagnostic: str = ""
     backend_initialization_ns: int = 0
     backend_first_use_ns: int = 0
+    broad_phase_backend: str = "python"
+    broad_phase_polygon_count: int = 0
+    broad_phase_taichi_count: int = 0
+    broad_phase_python_count: int = 0
+    broad_phase_fallback_count: int = 0
+    broad_phase_diagnostic: str = ""
+    broad_phase_initialization_ns: int = 0
+    broad_phase_first_use_ns: int = 0
+    broad_phase_packing_ns: int = 0
+    broad_phase_kernel_ns: int = 0
+    broad_phase_reconstruction_ns: int = 0
 
 
 @dataclass(frozen=True)
@@ -332,6 +344,28 @@ class ExactTestOutcome:
 
 
 @dataclass(frozen=True)
+class StageBackendStats:
+    backend: str = "python"
+    accelerated_count: int = 0
+    python_count: int = 0
+    fallback_count: int = 0
+    diagnostic: str = ""
+    initialization_ns: int = 0
+    first_use_ns: int = 0
+    packing_ns: int = 0
+    kernel_ns: int = 0
+    reconstruction_ns: int = 0
+
+
+@dataclass(frozen=True)
+class BroadPhaseResult:
+    pairs: tuple[tuple[int, int], ...]
+    x_active_pair_count: int
+    diagnostics: StageBackendStats
+    bounds: dict[int, _ProjectedBounds] | None = None
+
+
+@dataclass(frozen=True)
 class RenderStats:
     packet_count: int
     clipped_count: int
@@ -340,6 +374,7 @@ class RenderStats:
     cycle_detected: bool = False
     sort_stats: SortStats | None = None
     reuse_camera_transforms: bool = True
+    projection_stats: StageBackendStats = StageBackendStats()
 
 
 class RenderSorter(Protocol):
@@ -361,6 +396,11 @@ class ExactTestBackend(Protocol):
         overlap_area_epsilon: float,
         depth_epsilon: float,
     ) -> ExactTestOutcome:
+        ...
+
+
+class BroadPhaseBackend(Protocol):
+    def generate(self, entries: Sequence[ProjectedRenderEntry]) -> BroadPhaseResult:
         ...
 
 
@@ -577,12 +617,8 @@ def _polygon_entry_indices(entries: Sequence[ProjectedRenderEntry]) -> tuple[int
 
 
 def _screen_bounds(points: Sequence[Vec2]) -> _ProjectedBounds:
-    return _ProjectedBounds(
-        min_x=min(point[0] for point in points),
-        min_y=min(point[1] for point in points),
-        max_x=max(point[0] for point in points),
-        max_y=max(point[1] for point in points),
-    )
+    xs, ys = zip(*points)
+    return _ProjectedBounds(min_x=min(xs), min_y=min(ys), max_x=max(xs), max_y=max(ys))
 
 
 def _entry_screen_bounds(entries: Sequence[ProjectedRenderEntry]) -> dict[int, _ProjectedBounds]:
@@ -708,6 +744,7 @@ def _sort_stats(
     sort_duration_seconds: float,
     candidate_strategy: str,
     exact_test_outcome: ExactTestOutcome,
+    broad_phase_stats: StageBackendStats,
 ) -> SortStats:
     polygon_entry_count = len(bounds_by_index)
     return SortStats(
@@ -729,6 +766,17 @@ def _sort_stats(
         backend_diagnostic=exact_test_outcome.diagnostic,
         backend_initialization_ns=exact_test_outcome.initialization_ns,
         backend_first_use_ns=exact_test_outcome.first_use_ns,
+        broad_phase_backend=broad_phase_stats.backend,
+        broad_phase_polygon_count=polygon_entry_count,
+        broad_phase_taichi_count=broad_phase_stats.accelerated_count,
+        broad_phase_python_count=broad_phase_stats.python_count,
+        broad_phase_fallback_count=broad_phase_stats.fallback_count,
+        broad_phase_diagnostic=broad_phase_stats.diagnostic,
+        broad_phase_initialization_ns=broad_phase_stats.initialization_ns,
+        broad_phase_first_use_ns=broad_phase_stats.first_use_ns,
+        broad_phase_packing_ns=broad_phase_stats.packing_ns,
+        broad_phase_kernel_ns=broad_phase_stats.kernel_ns,
+        broad_phase_reconstruction_ns=broad_phase_stats.reconstruction_ns,
     )
 
 
@@ -752,14 +800,17 @@ class OverlapDepthSorter:
         use_sweep_and_prune: bool = True,
         use_coplanar_edge_filter: bool = False,
         exact_test_backend: ExactTestBackend | None = None,
+        broad_phase_backend: BroadPhaseBackend | None = None,
     ) -> None:
         self.overlap_area_epsilon = overlap_area_epsilon
         self.depth_epsilon = depth_epsilon
         self.use_sweep_and_prune = use_sweep_and_prune
         self.use_coplanar_edge_filter = use_coplanar_edge_filter
         self.exact_test_backend = exact_test_backend
+        self.broad_phase_backend = broad_phase_backend
         self.last_sort_stats: SortStats | None = None
         self.last_exact_test_outcome: ExactTestOutcome | None = None
+        self.last_broad_phase_stats = StageBackendStats()
 
     def sort(
         self, entries: Iterable[ProjectedRenderEntry], frame: FrameContext | None = None,
@@ -769,6 +820,7 @@ class OverlapDepthSorter:
         if frame is None:
             self.last_sort_stats = None
             self.last_exact_test_outcome = None
+            self.last_broad_phase_stats = StageBackendStats()
             return AverageDepthSorter().sort(ordered_entries)
 
         start_time = perf_counter()
@@ -795,6 +847,7 @@ class OverlapDepthSorter:
             sort_duration_seconds=perf_counter() - start_time,
             candidate_strategy=candidate_strategy,
             exact_test_outcome=exact_test_outcome,
+            broad_phase_stats=self.last_broad_phase_stats,
         )
         self.last_sort_stats = sort_stats
         return SortResult(result.entries, result.cycle_detected, sort_stats)
@@ -802,11 +855,24 @@ class OverlapDepthSorter:
     def generate_candidates(
         self, entries: Sequence[ProjectedRenderEntry],
     ) -> tuple[tuple[tuple[int, int], ...], _CandidatePairMetrics, dict[int, _ProjectedBounds]]:
-        pairs, metrics, bounds = (
-            _sweep_candidate_pairs(entries)
-            if self.use_sweep_and_prune
-            else _all_pairs_candidate_pairs(entries)
-        )
+        if self.use_sweep_and_prune and self.broad_phase_backend is not None:
+            result = self.broad_phase_backend.generate(entries)
+            pairs = result.pairs
+            bounds = result.bounds if result.bounds is not None else _entry_screen_bounds(entries)
+            metrics = _CandidatePairMetrics(
+                result.x_active_pair_count, len(pairs),
+            )
+            self.last_broad_phase_stats = result.diagnostics
+        else:
+            pairs, metrics, bounds = (
+                _sweep_candidate_pairs(entries)
+                if self.use_sweep_and_prune
+                else _all_pairs_candidate_pairs(entries)
+            )
+            self.last_broad_phase_stats = StageBackendStats(
+                backend="python",
+                python_count=len(pairs),
+            )
         if self.use_coplanar_edge_filter:
             pairs = _filter_coplanar_edge_pairs(entries, pairs)
         return pairs, metrics, bounds

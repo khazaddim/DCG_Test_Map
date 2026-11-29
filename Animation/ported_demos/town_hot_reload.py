@@ -26,7 +26,8 @@ if str(REPO_ROOT) not in sys.path:
 from Animation.draw_in_window_3d_framework import Camera3D, CpuRenderer3D, DrawInWindow3D, EdgeBandFollowController, OverlapDepthSorter
 from Animation.draw_in_window_3d_framework import Box3D, CollisionWorld, Scene3D, TerrainSurface, TraversalSettings
 from Animation.draw_in_window_3d_framework.profiling import RenderTelemetry
-from Animation.draw_in_window_3d_framework.scene import ExactTestBackend
+from Animation.draw_in_window_3d_framework.renderer import ProjectionBackend
+from Animation.draw_in_window_3d_framework.scene import BroadPhaseBackend, ExactTestBackend
 
 
 # Change this one value to select the editable world loaded by this host.
@@ -307,6 +308,8 @@ def build_ui(
     primary: bool = True,
     world_module: ModuleType | None = None,
     exact_test_backend: ExactTestBackend | None = None,
+    broad_phase_backend: BroadPhaseBackend | None = None,
+    projection_backend: ProjectionBackend | None = None,
     reuse_camera_transforms: bool = True,
 ) -> HotReloadTownController:
     selected_world = world if world_module is None else world_module
@@ -325,8 +328,10 @@ def build_ui(
             use_sweep_and_prune=USE_SWEEP_AND_PRUNE if use_sweep_and_prune is None else use_sweep_and_prune,
             use_coplanar_edge_filter=USE_COPLANAR_EDGE_FILTER,
             exact_test_backend=exact_test_backend,
+            broad_phase_backend=broad_phase_backend,
         ),
         reuse_camera_transforms=reuse_camera_transforms,
+        projection_backend=projection_backend,
     )
 
     with dcg.Window(

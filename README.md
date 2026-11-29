@@ -83,9 +83,10 @@ For the larger reference demo, inspect `Demos/main_demo/drawings.py`.
 See [Taichi demo modes and performance](TAICHI_DEMO_MODES.md) for all launch
 commands and example comparisons.
 
-The shared profiling launchers accept `--taichi-exact-tests` to opt into the
-single-threaded Taichi CPU evaluator at the renderer's exact overlap-test stage.
-For example:
+The shared profiling launchers accept independent opt-in Taichi CPU stages:
+`--taichi-exact-tests` for overlap/depth tests, `--taichi-projection` for
+supported solid-polygon projection/clipping, and `--taichi-broad-phase` for
+sweep-and-prune candidate generation. Python remains the default. For example:
 
 ```powershell
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-exact-tests
@@ -97,19 +98,49 @@ For up to eight CPU threads, add `--taichi-cpu-threads 8`:
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-exact-tests --taichi-cpu-threads 8
 ```
 
-Only exact overlap tests use these threads. The profiling panel records the
-requested maximum thread count in its diagnostic; compare warm exact-test and
-total rebuild times at matching views, since extra threads can also add overhead.
-The thread option requires `--taichi-exact-tests` and cannot be used with Vulkan.
+The thread option applies to every selected Taichi CPU stage. The profiling
+panel records each stage's actual backend, accelerated/Python/fallback counts,
+initialization, first use, and diagnostic. Compare warm stage and total-rebuild
+times at matching views; extra threads can add overhead. The option requires
+at least one CPU stage and cannot be used with Vulkan.
+
+Projection and broad phase can be selected independently or together:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-projection
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-broad-phase --taichi-cpu-threads 8
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+Projection batches supported solid polygons with at most 32 vertices. Image
+polygons and other primitives stay on Python; capacity, backend, and
+near-boundary cases use complete Python recomputation. Broad phase accelerates
+only sweep-and-prune; all-pairs remains Python. Candidate capacity is bounded,
+and overflow recomputes the complete batch in Python. CPU stages share one
+launch-owned runtime across rebuilds and world reloads. CPU projection/broad
+phase cannot be combined with `--taichi-vulkan-float32`.
+
+The headless comparison runner measures Python, one-thread, and eight-thread
+stage combinations, including full retained rebuilds and parity checks:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\benchmark_taichi_stages.py --samples 1 --warmups 0 --case sparse-100 --mode python --mode projection-cpu-1t --mode broad-phase-cpu-1t --output profiling-output\taichi-stages-smoke.json
+```
+
+It also supports fixed default/wide Organic Frozen Temple, dense, and clipping
+fixtures. Reports separate stage time, complete rebuild time, initialization,
+first use, packing, reconstruction, backend coverage, and raw samples. This is
+headless CPU-side evidence, not interactive FPS; use the live profiling panel
+for interactive behavior.
 
 The same option is available for Town, Cave, Complex Cave, Trippy Cave,
 Volcano Cave, Frozen Temple, and Organic Frozen Temple. Python remains the
 default; omit the option to return to the existing Python exact-test path.
 The profiling panel and JSON/CSV exports identify the actual batch backend
 (`python`, `taichi`, or `mixed`), Taichi/Python/fallback pair counts, and any
-fallback diagnostic. Taichi initialization and the first exact-stage use are
-reported separately. Telemetry starts enabled for this opt-in so the cold first
-rebuild and later warm rebuilds are both recorded; the normal exact-stage and
+fallback diagnostic. Taichi initialization and each selected stage's first use
+are reported separately. Telemetry starts enabled for this opt-in so the cold
+first rebuild and later warm rebuilds are both recorded; the normal exact-stage and
 total-rebuild timing boundaries are unchanged. Unsupported pairs fall back
 individually to Python. If Taichi is missing or a recognized runtime failure
 occurs, the incomplete batch is discarded, the full batch is evaluated in

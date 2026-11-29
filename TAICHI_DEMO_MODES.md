@@ -4,10 +4,11 @@ This guide compares the interactive Organic Frozen Temple profiling modes.
 Commands assume Windows PowerShell, the repository root, and the existing
 `.venv-taichi` environment with Taichi, NumPy, and DearCyGui installed.
 
-The renderer projects the scene on the CPU and uses exact polygon-overlap
-and depth tests to build ordering constraints. Taichi accelerates **only those
-exact tests**, not the whole renderer. Its CPU modes use double precision;
-the experimental Vulkan mode uses single precision.
+The renderer can opt into Taichi CPU acceleration independently for supported
+solid-polygon projection/clipping, sweep-and-prune candidate generation, and
+exact polygon-overlap/depth tests. All selected CPU stages share one
+double-precision runtime. Each remains opt-in; Python is the default.
+Experimental Vulkan remains limited to float32 exact tests.
 
 ## Run the interactive temple
 
@@ -42,8 +43,143 @@ Runs independent exact tests in parallel on the CPU:
 ```
 
 The value is a maximum Taichi CPU thread count, not a promise that all eight
-threads are busy. Other positive counts are accepted; the option requires
-`--taichi-exact-tests` and cannot be combined with Vulkan.
+threads are busy. Other positive counts are accepted. It applies to any
+selected CPU stage and cannot be combined with Vulkan.
+
+### Projection and broad phase
+
+Select either stage independently, or combine them with each other and exact
+tests. For example:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-projection
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-broad-phase --taichi-cpu-threads 8
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+Projection batches solid polygons of at most 32 vertices. Image polygons,
+lines, text, billboards, and streams retain their Python handling. Unsupported
+geometry, ambiguous near-boundary comparisons, capacity limits, or recognized
+runtime failures fall back to complete Python evaluation; the panel and JSON/
+CSV export identify backend coverage and diagnostics. Broad phase accelerates
+only sweep-and-prune, preserves inclusive bounds and deterministic pair order,
+and falls back to Python on bounded-output overflow. All-pairs is unchanged.
+CPU projection or broad phase cannot be combined with
+`--taichi-vulkan-float32`.
+
+The headless stage runner compares Python, one-thread, and eight-thread modes,
+both independently and with the exact stage, on sparse, dense, clipping, and
+default/wide Organic Frozen Temple workloads:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\benchmark_taichi_stages.py --samples 1 --warmups 0 --case sparse-100 --mode python --mode projection-cpu-1t --mode broad-phase-cpu-1t --output profiling-output\taichi-stages-smoke.json
+```
+
+Reports include parity, raw samples, packing/kernel/reconstruction timings,
+backend counts, initialization/first use, and full retained rebuild costs.
+Headless results do not establish interactive FPS. Run modes sequentially and
+keep the same workload and camera when comparing them.
+
+### Stage comparison smoke results
+
+The complete five-workload comparison was run sequentially on November 29,
+2026, with one measured sample and zero warmups. The exact command was:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\benchmark_taichi_stages.py --samples 1 --warmups 0 --output profiling-output\taichi-stages-comparison-20261129-v3.json
+```
+
+Environment: Python 3.11.9, Taichi 1.7.4, Windows 10, eight logical CPUs;
+`HEAD` was `2cc35041a09b9c9eff675d3750f6cc8f7cd2cc31` and the worktree contained
+the current implementation changes. Each mode passed packet, candidate-pair,
+directed-edge, ordering, and cycle parity on default/wide temple, sparse-100,
+dense-128, and clipping-16 workloads. Representative full-rebuild samples:
+
+| Mode | Temple default (ms) | Temple wide (ms) |
+| --- | ---: | ---: |
+| Python | 148.762 | 990.319 |
+| Exact CPU, 1 thread | 162.825 | 542.233 |
+| Projection CPU, 1 thread | 192.967 | 1165.303 |
+| Broad phase CPU, 1 thread | 191.260 | 937.991 |
+| All stages CPU, 1 thread | 163.397 | 677.075 |
+| All stages CPU, 8 threads | 181.920 | 652.960 |
+
+These are single observations, not stable performance estimates or a speedup
+claim. Projection accelerated 3,524 polygons and fell back 333 times in the
+default temple view, but accelerated only 8 and fell back 3,198 times in the
+wide view; sparse/dense fixtures also triggered boundary-safe Python
+recomputation, while the clipping fixture accelerated all 16 polygons.
+Broad-phase candidates completed without fallback in these fixtures. The raw
+report includes all modes, workload counters, stage samples, fallback
+diagnostics, initialization, first use, and packing/reconstruction costs.
+The focused regression run passed 94 tests; one unrelated world-selection
+assertion was excluded because it expects the open-room host while the current
+host selects the town world. Headless rendering and automated reload tests
+passed; an interactive window/reload smoke was not run in this terminal
+session, so no display behavior or FPS is claimed.
+
+### Projection follow-up
+
+The smoke results above predate a projection fix. In the interactive profiler,
+Taichi projection was slower than Python even though its kernel took only about
+2 ms. The causes were:
+
+- Kernel results differed slightly in the last bits from Python because
+  `x * focal / z` was used instead of Python's `scale = focal / z; x * scale`.
+  Those differences made many polygons look like near-boundary ties, so they
+  were projected again in Python.
+- The near-boundary scan compared each polygon with the active list,
+  O(n·active), and it also flagged exact ties.
+- Back-face visibility was computed twice in Python.
+- Reconstruction converted padded NumPy rows element by element, and then ran
+  `clean_polygon` in Python.
+
+The kernel now follows Python's operation order exactly. It also performs
+back-face culling and `clean_polygon` with the same arithmetic order. Taichi
+runs with `fast_math=False`, so no reassociation or FMA contraction is allowed.
+Across 25 temple camera views, accelerated projection entries were bitwise
+identical to Python, including points, camera points, depths, and culling.
+Exact ties are therefore reproduced faithfully. The boundary safeguard now
+recomputes only polygons whose bounds are distinct but within tolerance, using
+an O(n log n) sort of unique bound values. Reconstruction converts only the
+rows and columns that are needed.
+
+In direct `project_packets` measurements on an 820×500 viewport, the result
+ranged from 1.1× to 1.45× faster than Python. In a three-sample benchmark,
+`profiling-output\taichi-projection-fix-smoke.json`, projection took:
+
+- Temple default: 65.8 ms with Python, 64.8–66.3 ms with Taichi.
+- Temple wide: 158.8 ms with Python, 134.8–142.8 ms with Taichi.
+
+All parity checks passed. The remaining cost is per-entry Python work, which
+neither backend can avoid: packing input arrays, building tuples, shading, and
+creating entries. Expect at most a modest projection gain. The larger Taichi
+wins remain broad phase and exact tests.
+
+### Broad phase follow-up
+
+When the broad phase used Taichi-projected entries, it took over 100 ms in the
+interactive profiler. Its sweep kernel took only about 1 ms. Most of the time
+went to the adapter's near-boundary safety scan, which compared every entry with
+the active list, O(n·active). That scan took 118 ms of 140 ms at temple view
+pitch 58.8, yaw -92.5, zoom 1.373. Screen bounds were also computed twice.
+
+The scan now sorts the unique bound values on each axis, O(n log n). It
+recomputes in Python only when distinct values lie within tolerance of each
+other and at least one owner was Taichi-projected. The adapter passes its
+bounds back to the sorter so they are not computed again. Packing and pair
+reconstruction now use bulk list operations.
+
+Across 25 views, candidate pairs matched exactly and no view fell back to
+Python. In direct `generate_candidates` measurements:
+
+- Profiler view: about 30 ms with Python, 11 ms with Taichi.
+- Wide view: about 61 ms with Python, 27 ms with Taichi.
+
+The remaining cost is Python work for each entry and each pair: extracting
+bounds, packing them, and turning up to about 40,000 pairs back into tuples.
+The sweep itself runs serially to keep Python's pair order, so it cannot be
+parallelized further without changing the output order.
 
 ### Experimental Taichi Vulkan GPU
 

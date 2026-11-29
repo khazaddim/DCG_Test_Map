@@ -3,11 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from dataclasses import replace
 from math import isfinite
-from typing import Iterable
+from typing import Iterable, Protocol, Sequence, TYPE_CHECKING
 
 import dearcygui as dcg
 
-from .math3d import Camera3D, ProjectionPipeline, Vec2, Viewport, shade_directional
+from .math3d import Camera3D, ProjectionPipeline, Vec2, Vec3, Viewport, shade_directional
 from .profiling import StageMeasurements
 from .objects import _material_is_translucent
 from .scene import (
@@ -23,8 +23,22 @@ from .scene import (
     RenderStats,
     Scene3D,
     SolidMaterial,
+    StageBackendStats,
     WorldRenderPacket,
 )
+
+if TYPE_CHECKING:
+    from Animation.ported_demos.taichi_stage_backend import ProjectedBatchItem, ProjectionBatch
+
+
+class ProjectionBackend(Protocol):
+    def project(
+        self,
+        polygons: Sequence[tuple[Vec3, ...]],
+        frame: FrameContext,
+        cull_normals: Sequence[Vec3 | None] | None = None,
+    ) -> ProjectionBatch:
+        ...
 
 
 @dataclass
@@ -144,9 +158,14 @@ def _line_depth_at_screen_point(
 
 
 class CpuRenderer3D:
-    def __init__(self, sorter: RenderSorter | None = None, *, reuse_camera_transforms: bool = True) -> None:
+    def __init__(
+        self, sorter: RenderSorter | None = None, *, reuse_camera_transforms: bool = True,
+        projection_backend: ProjectionBackend | None = None,
+    ) -> None:
         self.sorter = sorter or OverlapDepthSorter()
         self.reuse_camera_transforms = reuse_camera_transforms
+        self.projection_backend = projection_backend
+        self.last_projection_stats = StageBackendStats()
         self.depth_epsilon = 1e-5
         self._persistent_overlays: dict[object, PersistentOverlayState] = {}
 
@@ -221,6 +240,7 @@ class CpuRenderer3D:
             cycle_detected=sorted_result.cycle_detected,
             sort_stats=sorted_result.sort_stats,
             reuse_camera_transforms=self.reuse_camera_transforms,
+            projection_stats=self.last_projection_stats,
         )
 
     def collect_packets(self, scene: Scene3D, frame: FrameContext) -> tuple[WorldRenderPacket, ...]:
@@ -229,16 +249,120 @@ class CpuRenderer3D:
     def project_packets(
         self, packets: Iterable[WorldRenderPacket], frame: FrameContext,
     ) -> tuple[tuple[ProjectedRenderEntry, ...], int]:
+        packets = tuple(packets)
         pipeline = ProjectionPipeline(frame.camera, frame.viewport)
-        entries: list[ProjectedRenderEntry] = []
-        clipped_count = 0
+        entries_by_index: list[ProjectedRenderEntry | None] = [None] * len(packets)
+        accelerated_items = {}
+        culled_indices: set[int] = set()
+        batch_diagnostics = StageBackendStats()
+        if self.projection_backend is not None:
+            eligible_indices = tuple(
+                index for index, packet in enumerate(packets)
+                if packet.kind == "polygon"
+                and not isinstance(packet.material, ImageMaterial)
+                and not packet.billboard
+                and not packet.image_clip_to_viewport
+            )
+            batch = self.projection_backend.project(
+                tuple(packets[index].points for index in eligible_indices),
+                frame,
+                tuple(
+                    packets[index].normal if packets[index].cull_back_face else None
+                    for index in eligible_indices
+                ),
+            )
+            for packet_index, item in zip(eligible_indices, batch.items):
+                if item is None:
+                    continue
+                if item.culled:
+                    culled_indices.add(packet_index)
+                else:
+                    accelerated_items[packet_index] = item
+            batch_diagnostics = batch.diagnostics
+
         for stable_index, packet in enumerate(packets):
-            entry = self._project_packet(packet, stable_index, frame, pipeline)
-            if entry is None:
-                clipped_count += 1
-            else:
-                entries.append(entry)
-        return tuple(entries), clipped_count
+            if stable_index in culled_indices:
+                continue
+            entries_by_index[stable_index] = self._project_packet(
+                packet, stable_index, frame, pipeline,
+                accelerated_projection=accelerated_items.get(stable_index),
+            )
+        boundary_fallbacks = self._projection_boundary_fallbacks(
+            entries_by_index, set(accelerated_items),
+        )
+        for stable_index in boundary_fallbacks:
+            entries_by_index[stable_index] = self._project_packet(
+                packets[stable_index], stable_index, frame, pipeline,
+            )
+        entries = tuple(entry for entry in entries_by_index if entry is not None)
+        clipped_count = len(packets) - len(entries)
+        if self.projection_backend is None:
+            self.last_projection_stats = StageBackendStats(
+                backend="python", python_count=len(packets),
+            )
+        else:
+            accelerated_count = (
+                len(accelerated_items) + len(culled_indices) - len(boundary_fallbacks)
+            )
+            python_count = len(packets) - accelerated_count
+            fallback_count = batch_diagnostics.fallback_count + len(boundary_fallbacks)
+            diagnostic = batch_diagnostics.diagnostic
+            if boundary_fallbacks:
+                message = (
+                    f"{len(boundary_fallbacks)} polygon(s) near numeric boundaries "
+                    "were recomputed in Python to preserve downstream ordering"
+                )
+                diagnostic = f"{diagnostic}; {message}" if diagnostic else message
+            self.last_projection_stats = StageBackendStats(
+                backend=(
+                    "mixed" if accelerated_count and python_count
+                    else "taichi" if accelerated_count
+                    else "python"
+                ),
+                accelerated_count=accelerated_count,
+                python_count=python_count,
+                fallback_count=fallback_count,
+                diagnostic=diagnostic,
+                initialization_ns=batch_diagnostics.initialization_ns,
+                first_use_ns=batch_diagnostics.first_use_ns,
+                packing_ns=batch_diagnostics.packing_ns,
+                kernel_ns=batch_diagnostics.kernel_ns,
+                reconstruction_ns=batch_diagnostics.reconstruction_ns,
+            )
+        return entries, clipped_count
+
+    @staticmethod
+    def _projection_boundary_fallbacks(
+        entries: Sequence[ProjectedRenderEntry | None],
+        accelerated_indices: set[int],
+    ) -> set[int]:
+        # Accelerated projection reproduces Python's operation order, so exact ties are
+        # reproduced exactly. Only distinct-but-near bound values could flip a downstream
+        # comparison if a backend rounded differently; recompute those in Python. Checking
+        # every bound value per axis (not only active pairs) keeps this conservative and
+        # O(n log n).
+        if not accelerated_indices:
+            return set()
+        x_values: dict[float, list[int]] = {}
+        y_values: dict[float, list[int]] = {}
+        for index, entry in enumerate(entries):
+            if entry is None or entry.kind != "polygon" or len(entry.points) < 3:
+                continue
+            xs, ys = zip(*entry.points)
+            for value in (min(xs), max(xs)):
+                x_values.setdefault(value, []).append(index)
+            for value in (min(ys), max(ys)):
+                y_values.setdefault(value, []).append(index)
+
+        fallback: set[int] = set()
+        for values in (x_values, y_values):
+            ordered = sorted(values)
+            for first, second in zip(ordered, ordered[1:]):
+                tolerance = 1e-9 + 1e-10 * max(abs(first), abs(second))
+                if second - first <= tolerance:
+                    fallback.update(values[first])
+                    fallback.update(values[second])
+        return fallback & accelerated_indices
 
     def prepare_line_occlusion(
         self,
@@ -294,6 +418,8 @@ class CpuRenderer3D:
         stable_index: int,
         frame: FrameContext,
         pipeline: ProjectionPipeline,
+        *,
+        accelerated_projection: ProjectedBatchItem | None = None,
     ) -> ProjectedRenderEntry | None:
         if packet.kind == "stream":
             if packet.animation_projection is AnimationProjection.PERSISTENT_OVERLAY:
@@ -356,15 +482,20 @@ class CpuRenderer3D:
 
         if packet.kind == "polygon":
             if (
-                packet.cull_back_face
+                accelerated_projection is None
+                and packet.cull_back_face
                 and packet.normal is not None
                 and not self._is_face_visible(packet, frame)
             ):
                 return None
             image_material = packet.material if isinstance(packet.material, ImageMaterial) else None
-            raw_camera_points = tuple(
-                frame.camera.world_to_camera(point, frame.viewport)
-                for point in packet.points
+            raw_camera_points = (
+                accelerated_projection.camera_points
+                if accelerated_projection is not None
+                else tuple(
+                    frame.camera.world_to_camera(point, frame.viewport)
+                    for point in packet.points
+                )
             )
             fully_in_front = not any(point[2] < frame.camera.near_plane for point in raw_camera_points)
             complete_quad = (
@@ -377,9 +508,13 @@ class CpuRenderer3D:
                 else None
             )
             projected = (
-                pipeline._project_camera_polygon(raw_camera_points)
-                if self.reuse_camera_transforms
-                else pipeline.project_polygon(packet.points)
+                accelerated_projection.projected
+                if accelerated_projection is not None
+                else (
+                    pipeline._project_camera_polygon(raw_camera_points)
+                    if self.reuse_camera_transforms
+                    else pipeline.project_polygon(packet.points)
+                )
             )
             if projected is None:
                 return None
@@ -434,6 +569,7 @@ class CpuRenderer3D:
                 billboard=packet.billboard,
                 source_id=packet.source_id,
                 horizontal_plane=horizontal_plane,
+                projection_accelerated=accelerated_projection is not None,
             )
 
         if packet.kind == "line":

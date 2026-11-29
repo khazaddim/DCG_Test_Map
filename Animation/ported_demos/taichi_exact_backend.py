@@ -15,32 +15,32 @@ from Animation.draw_in_window_3d_framework.scene import (
 )
 
 
-class TaichiExactBackend:
-    """Initialize Taichi once and fall back to complete Python batches on backend failure."""
+class TaichiRuntime:
+    """Launch-owned process-global Taichi configuration shared by CPU stages."""
 
-    def __init__(self, *, vulkan_float32: bool = False, cpu_threads: int = 1) -> None:
+    def __init__(
+        self, *, vulkan_float32: bool = False, cpu_threads: int = 1,
+        label: str = "Taichi stages",
+    ) -> None:
         if cpu_threads < 1:
             raise ValueError("cpu_threads must be positive")
         if vulkan_float32 and cpu_threads != 1:
             raise ValueError("cpu_threads cannot be used with Vulkan")
-        self._evaluator = None
-        self._vulkan_float32 = vulkan_float32
-        self._cpu_threads = cpu_threads
-        self._taichi_errors: tuple[type[BaseException], ...] = ()
-        self._disabled_diagnostic = ""
-        self._initialization_ns = 0
-        self._first_use_ns = 0
+        self.vulkan_float32 = vulkan_float32
+        self.cpu_threads = cpu_threads
+        self.label = label
+        self.evaluator = None
+        self.taichi_errors: tuple[type[BaseException], ...] = ()
+        self.diagnostic = ""
         start = perf_counter_ns()
         try:
             evaluator = import_module("Animation.ported_demos.taichi_exact_eval")
         except ImportError as error:
-            self._initialization_ns = perf_counter_ns() - start
-            self._disable(
-                f"Taichi exact tests unavailable: {type(error).__name__}: {error}"
-            )
+            self.initialization_ns = perf_counter_ns() - start
+            self.disable(f"{label} unavailable: {type(error).__name__}: {error}")
             return
 
-        self._taichi_errors = tuple(
+        self.taichi_errors = tuple(
             error_type
             for error_type in (
                 getattr(evaluator.ti, "TaichiRuntimeError", None),
@@ -52,7 +52,7 @@ class TaichiExactBackend:
             if isinstance(error_type, type) and issubclass(error_type, BaseException)
         )
         if vulkan_float32:
-            self._taichi_errors += (RuntimeError,)
+            self.taichi_errors += (RuntimeError,)
         try:
             options = {} if vulkan_float32 else {"cpu_max_num_threads": cpu_threads}
             arch = evaluator.ti.vulkan if vulkan_float32 else evaluator.ti.cpu
@@ -67,20 +67,57 @@ class TaichiExactBackend:
             if vulkan_float32 and evaluator.ti.lang.impl.current_cfg().arch != arch:
                 raise RuntimeError("Taichi did not initialize the requested Vulkan backend")
         except (ImportError, RuntimeError) as error:
-            self._initialization_ns = perf_counter_ns() - start
-            self._disable(
-                f"Taichi exact tests could not initialize: {type(error).__name__}: {error}"
+            self.initialization_ns = perf_counter_ns() - start
+            self.disable(
+                f"{label} could not initialize: {type(error).__name__}: {error}"
             )
             return
-        except self._taichi_errors as error:
-            self._initialization_ns = perf_counter_ns() - start
-            self._disable(
-                f"Taichi exact tests could not initialize: {type(error).__name__}: {error}"
+        except self.taichi_errors as error:
+            self.initialization_ns = perf_counter_ns() - start
+            self.disable(
+                f"{label} could not initialize: {type(error).__name__}: {error}"
             )
             return
 
-        self._initialization_ns = perf_counter_ns() - start
-        self._evaluator = evaluator
+        self.initialization_ns = perf_counter_ns() - start
+        self.evaluator = evaluator
+
+    @property
+    def enabled(self) -> bool:
+        return self.evaluator is not None
+
+    def disable(self, diagnostic: str) -> None:
+        self.evaluator = None
+        self.diagnostic = diagnostic
+        warnings.warn(diagnostic, RuntimeWarning, stacklevel=2)
+
+
+class TaichiExactBackend:
+    """Initialize Taichi once and fall back to complete Python batches on backend failure."""
+
+    def __init__(
+        self, *, vulkan_float32: bool = False, cpu_threads: int | None = None,
+        runtime: TaichiRuntime | None = None,
+    ) -> None:
+        if cpu_threads is None:
+            cpu_threads = runtime.cpu_threads if runtime is not None else 1
+        if cpu_threads < 1:
+            raise ValueError("cpu_threads must be positive")
+        if vulkan_float32 and cpu_threads != 1:
+            raise ValueError("cpu_threads cannot be used with Vulkan")
+        self.runtime = runtime or TaichiRuntime(
+            vulkan_float32=vulkan_float32, cpu_threads=cpu_threads,
+            label="Taichi exact tests",
+        )
+        if self.runtime.vulkan_float32 != vulkan_float32:
+            raise ValueError("Exact backend mode must match its shared Taichi runtime")
+        self._evaluator = self.runtime.evaluator
+        self._vulkan_float32 = vulkan_float32
+        self._cpu_threads = cpu_threads
+        self._taichi_errors = self.runtime.taichi_errors
+        self._disabled_diagnostic = self.runtime.diagnostic
+        self._initialization_ns = self.runtime.initialization_ns
+        self._first_use_ns = 0
 
     @property
     def enabled(self) -> bool:
