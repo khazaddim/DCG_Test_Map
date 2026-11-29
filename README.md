@@ -80,6 +80,9 @@ For the larger reference demo, inspect `Demos/main_demo/drawings.py`.
 
 ## Optional Taichi exact-test profiling
 
+See [Taichi demo modes and performance](TAICHI_DEMO_MODES.md) for all launch
+commands and example comparisons.
+
 The shared profiling launchers accept `--taichi-exact-tests` to opt into the
 single-threaded Taichi CPU evaluator at the renderer's exact overlap-test stage.
 For example:
