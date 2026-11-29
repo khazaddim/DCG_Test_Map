@@ -101,6 +101,19 @@ individually to Python. If Taichi is missing or a recognized runtime failure
 occurs, the incomplete batch is discarded, the full batch is evaluated in
 Python, and later rebuilds remain on Python with the failure shown in diagnostics.
 
+For an **experimental GPU comparison**, run:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-vulkan-float32
+```
+
+This uses Vulkan and single precision for exact overlap tests only; projection,
+sorting, and other renderer work remain on the CPU. Single precision can
+produce incorrect overlap decisions and visual ordering artifacts. The
+profiling panel identifies the experimental mode in its diagnostic and reports
+fallbacks. It is not a GPU frame-time measurement. Omit the option or use
+`--taichi-exact-tests` for the established CPU path.
+
 ### Comparing camera-transform reuse
 
 Camera-space vertex reuse is on by default. To compare it with the original

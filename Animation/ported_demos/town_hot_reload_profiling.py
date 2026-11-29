@@ -25,10 +25,16 @@ USE_SWEEP_AND_PRUNE = host.USE_SWEEP_AND_PRUNE
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Launch an interactive world with CPU rebuild profiling.")
-    parser.add_argument(
+    backend_options = parser.add_mutually_exclusive_group()
+    backend_options.add_argument(
         "--taichi-exact-tests",
         action="store_true",
         help="opt in to Taichi CPU exact overlap tests; defaults to Python",
+    )
+    backend_options.add_argument(
+        "--taichi-vulkan-float32",
+        action="store_true",
+        help="experimental Vulkan GPU exact tests; float32 can produce incorrect ordering",
     )
     parser.add_argument(
         "--no-reuse-camera-transforms",
@@ -67,10 +73,12 @@ def main(
 ) -> None:
     args = parse_args(argv)
     exact_test_backend = None
-    if args.taichi_exact_tests:
+    if args.taichi_exact_tests or args.taichi_vulkan_float32:
         from Animation.ported_demos.taichi_exact_backend import TaichiExactBackend
 
-        exact_test_backend = TaichiExactBackend()
+        exact_test_backend = TaichiExactBackend(vulkan_float32=args.taichi_vulkan_float32)
+        if args.taichi_vulkan_float32:
+            title += " - experimental Vulkan float32"
 
     context = dcg.Context()
     context.viewport.initialize(

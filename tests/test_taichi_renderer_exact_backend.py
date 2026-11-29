@@ -19,15 +19,20 @@ class FakeTaichiRuntimeError(RuntimeError):
 class FakeTaichi:
     cpu = object()
     f64 = object()
+    vulkan = object()
+    f32 = object()
     TaichiRuntimeError = FakeTaichiRuntimeError
     TaichiCompilationError = type("FakeTaichiCompilationError", (Exception,), {})
 
     def __init__(self, *, init_error: Exception | None = None) -> None:
         self.init_error = init_error
         self.init_calls = 0
+        self.init_options = {}
+        self.lang = SimpleNamespace(impl=SimpleNamespace(current_cfg=lambda: SimpleNamespace(arch=self.vulkan)))
 
-    def init(self, **_kwargs) -> None:
+    def init(self, **kwargs) -> None:
         self.init_calls += 1
+        self.init_options = kwargs
         if self.init_error is not None:
             raise self.init_error
 
@@ -68,9 +73,88 @@ def test_default_profiling_option_keeps_python_backend_without_initializing_taic
 
     assert not town_hot_reload_profiling.parse_args([]).taichi_exact_tests
     assert town_hot_reload_profiling.parse_args(["--taichi-exact-tests"]).taichi_exact_tests
+    assert town_hot_reload_profiling.parse_args(["--taichi-vulkan-float32"]).taichi_vulkan_float32
+    with pytest.raises(SystemExit):
+        town_hot_reload_profiling.parse_args(["--taichi-exact-tests", "--taichi-vulkan-float32"])
     assert not town_hot_reload_profiling.parse_args([]).no_reuse_camera_transforms
     assert town_hot_reload_profiling.parse_args(["--no-reuse-camera-transforms"]).no_reuse_camera_transforms
     assert OverlapDepthSorter().exact_test_backend is None
+
+
+def test_vulkan_backend_uses_float32_and_identifies_experimental_mode(monkeypatch) -> None:
+    fixture, entries, expected_edges = projected_fixture()
+    fake_ti = FakeTaichi()
+    float32 = object()
+    calls = []
+
+    def evaluate(*_args, **kwargs):
+        calls.append(kwargs)
+        return FakeEvaluation(expected_edges, fallback_pairs=0)
+
+    install_fake_evaluator(monkeypatch, SimpleNamespace(
+        ti=fake_ti, np=SimpleNamespace(float32=float32), evaluate=evaluate,
+    ))
+    backend = taichi_exact_backend.TaichiExactBackend(vulkan_float32=True)
+    result = OverlapDepthSorter(exact_test_backend=backend).sort(entries, fixture.frame)
+    assert fake_ti.init_options["arch"] is fake_ti.vulkan
+    assert fake_ti.init_options["default_fp"] is fake_ti.f32
+    assert fake_ti.init_options["enable_fallback"] is False
+    assert "cpu_max_num_threads" not in fake_ti.init_options
+    assert calls == [{"dtype": float32}]
+    assert result.sort_stats is not None
+    assert result.sort_stats.exact_backend == "taichi"
+    assert result.sort_stats.taichi_pair_count == result.sort_stats.exact_test_count
+    assert "Experimental Vulkan float32" in result.sort_stats.backend_diagnostic
+
+
+def test_vulkan_runtime_failure_discards_batch(monkeypatch) -> None:
+    fixture, entries, _ = projected_fixture()
+    fake_ti = FakeTaichi()
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("Vulkan kernel failed")
+
+    install_fake_evaluator(monkeypatch, SimpleNamespace(
+        ti=fake_ti, np=SimpleNamespace(float32=object()), evaluate=fail,
+    ))
+    backend = taichi_exact_backend.TaichiExactBackend(vulkan_float32=True)
+    with pytest.warns(RuntimeWarning, match="incomplete batch was discarded"):
+        result = OverlapDepthSorter(exact_test_backend=backend).sort(entries, fixture.frame)
+    assert result.sort_stats is not None
+    assert result.sort_stats.exact_backend == "python"
+    assert result.sort_stats.fallback_pair_count == result.sort_stats.exact_test_count
+    assert "Vulkan kernel failed" in result.sort_stats.backend_diagnostic
+
+
+def test_vulkan_unexpected_architecture_falls_back_to_python(monkeypatch) -> None:
+    fake_ti = FakeTaichi()
+    fake_ti.lang.impl.current_cfg = lambda: SimpleNamespace(arch=fake_ti.cpu)
+    install_fake_evaluator(monkeypatch, SimpleNamespace(ti=fake_ti))
+    with pytest.warns(RuntimeWarning, match="did not initialize the requested Vulkan backend"):
+        backend = taichi_exact_backend.TaichiExactBackend(vulkan_float32=True)
+    assert not backend.enabled
+
+
+def test_profiling_main_routes_vulkan_option(monkeypatch) -> None:
+    received = {}
+    context = SimpleNamespace(
+        viewport=SimpleNamespace(initialize=lambda **kwargs: received.update(kwargs)), running=False,
+    )
+    panel = SimpleNamespace(shutdown=lambda: None)
+    backend = object()
+    monkeypatch.setattr(town_hot_reload_profiling.dcg, "Context", lambda: context)
+    monkeypatch.setattr(
+        taichi_exact_backend, "TaichiExactBackend",
+        lambda **kwargs: received.update(kwargs) or backend,
+    )
+    monkeypatch.setattr(
+        town_hot_reload_profiling, "build_ui",
+        lambda _context, **kwargs: (received.update(kwargs) or object(), panel),
+    )
+    town_hot_reload_profiling.main(argv=["--taichi-vulkan-float32"])
+    assert received["vulkan_float32"] is True
+    assert received["exact_test_backend"] is backend
+    assert "experimental Vulkan float32" in received["title"]
 
 
 @pytest.mark.parametrize("argv,expected", (([], True), (["--no-reuse-camera-transforms"], False)))

@@ -18,8 +18,9 @@ from Animation.draw_in_window_3d_framework.scene import (
 class TaichiExactBackend:
     """Initialize Taichi once and fall back to complete Python batches on backend failure."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, vulkan_float32: bool = False) -> None:
         self._evaluator = None
+        self._vulkan_float32 = vulkan_float32
         self._taichi_errors: tuple[type[BaseException], ...] = ()
         self._disabled_diagnostic = ""
         self._initialization_ns = 0
@@ -45,15 +46,21 @@ class TaichiExactBackend:
             )
             if isinstance(error_type, type) and issubclass(error_type, BaseException)
         )
+        if vulkan_float32:
+            self._taichi_errors += (RuntimeError,)
         try:
+            options = {} if vulkan_float32 else {"cpu_max_num_threads": 1}
+            arch = evaluator.ti.vulkan if vulkan_float32 else evaluator.ti.cpu
             evaluator.ti.init(
-                arch=evaluator.ti.cpu,
-                cpu_max_num_threads=1,
-                default_fp=evaluator.ti.f64,
+                arch=arch,
+                default_fp=evaluator.ti.f32 if vulkan_float32 else evaluator.ti.f64,
                 fast_math=False,
                 offline_cache=False,
                 enable_fallback=False,
+                **options,
             )
+            if vulkan_float32 and evaluator.ti.lang.impl.current_cfg().arch != arch:
+                raise RuntimeError("Taichi did not initialize the requested Vulkan backend")
         except (ImportError, RuntimeError) as error:
             self._initialization_ns = perf_counter_ns() - start
             self._disable(
@@ -129,12 +136,15 @@ class TaichiExactBackend:
 
         start = perf_counter_ns()
         try:
-            result = self._evaluator.evaluate(
-                entries,
-                candidate_pairs,
-                frame,
-                overlap_area_epsilon,
-            )
+            if self._vulkan_float32:
+                result = self._evaluator.evaluate(
+                    entries, candidate_pairs, frame, overlap_area_epsilon,
+                    dtype=self._evaluator.np.float32,
+                )
+            else:
+                result = self._evaluator.evaluate(
+                    entries, candidate_pairs, frame, overlap_area_epsilon,
+                )
         except self._taichi_errors as error:
             first_use_ns = perf_counter_ns() - start
             if not self._first_use_ns:
@@ -167,6 +177,9 @@ class TaichiExactBackend:
             if python_pairs
             else ""
         )
+        if self._vulkan_float32:
+            warning = "Experimental Vulkan float32: overlap ordering may be inaccurate"
+            diagnostic = f"{warning}; {diagnostic}" if diagnostic else warning
         return ExactTestOutcome(
             edges=edges,
             exact_backend=(
