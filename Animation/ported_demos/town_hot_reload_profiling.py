@@ -57,6 +57,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="use repeated world-to-camera transforms for projection comparison",
     )
+    parser.add_argument(
+        "--legacy-mesh-edges",
+        action="store_true",
+        help="draw styled/face-attached mesh edges as standalone occluded world lines, for comparison",
+    )
     args = parser.parse_args(argv)
     cpu_stage_selected = (
         args.taichi_exact_tests or args.taichi_projection or args.taichi_broad_phase
@@ -80,6 +85,7 @@ def build_ui(
     broad_phase_backend: BroadPhaseBackend | None = None,
     projection_backend: ProjectionBackend | None = None,
     reuse_camera_transforms: bool = True,
+    legacy_mesh_edges: bool = False,
 ) -> tuple[host.HotReloadTownController, ProfilingPanel]:
     telemetry = RenderTelemetry(enabled=any((
         exact_test_backend is not None,
@@ -91,6 +97,7 @@ def build_ui(
         primary=False, world_module=world_module, exact_test_backend=exact_test_backend,
         broad_phase_backend=broad_phase_backend, projection_backend=projection_backend,
         reuse_camera_transforms=reuse_camera_transforms,
+        legacy_mesh_edges=legacy_mesh_edges,
     )
     panel = ProfilingPanel(
         context, telemetry, output_directory=output_directory,
@@ -158,6 +165,8 @@ def main(
     ]
     if selected_stages and not args.taichi_vulkan_float32:
         title += " - Taichi CPU " + ", ".join(selected_stages)
+    if args.legacy_mesh_edges:
+        title += " - legacy mesh edges"
 
     context = dcg.Context()
     context.viewport.initialize(
@@ -172,6 +181,7 @@ def main(
         projection_backend=projection_backend,
         broad_phase_backend=broad_phase_backend,
         reuse_camera_transforms=not args.no_reuse_camera_transforms,
+        legacy_mesh_edges=args.legacy_mesh_edges,
     )
     try:
         while context.running:

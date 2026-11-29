@@ -327,3 +327,34 @@ def test_broad_phase_kernel_failure_discards_partial_output(runtime, monkeypatch
     assert sorter.last_broad_phase_stats.fallback_count == len(expected)
     assert "injected broad-phase failure" in sorter.last_broad_phase_stats.diagnostic
     assert not backend.enabled
+
+
+def test_taichi_projection_matches_python_face_edge_segments(runtime) -> None:
+    from Animation.draw_in_window_3d_framework import MeshEdgeStyle, Scene3D, TriangleMesh3D
+
+    frame, world = frame_and_world_point()
+    mesh = TriangleMesh3D.from_quads(
+        (world(100.0, 100.0), world(300.0, 100.0), world(300.0, 260.0), world(100.0, 260.0),
+         world(-80.0, 300.0, 20.0), world(500.0, 300.0, 120.0)),
+        ((0, 1, 2, 3), (3, 2, 5, 4)),
+        SolidMaterial(fill=(120, 130, 140), shaded=False),
+        quad_edge_classes=(("grid",) * 4, ("grid",) * 4),
+        edge_styles={"grid": MeshEdgeStyle(color=(10, 20, 30))},
+        cull_back_faces=False,
+    )
+    scene = Scene3D()
+    scene.add(mesh)
+    packets = CpuRenderer3D().collect_packets(scene, frame)
+    python_entries, _ = CpuRenderer3D().project_packets(packets, frame)
+    taichi_renderer = CpuRenderer3D(projection_backend=TaichiProjectionBackend(runtime))
+    taichi_entries, _ = taichi_renderer.project_packets(packets, frame)
+
+    assert taichi_renderer.last_projection_stats.accelerated_count > 0
+    assert sum(len(entry.edge_segments) for entry in python_entries) > 0
+    assert len(taichi_entries) == len(python_entries)
+    for expected, actual in zip(python_entries, taichi_entries):
+        assert [segment[:2] for segment in actual.edge_segments] == [segment[:2] for segment in expected.edge_segments]
+        for expected_segment, actual_segment in zip(expected.edge_segments, actual.edge_segments):
+            for expected_point, actual_point in zip(expected_segment[2:], actual_segment[2:]):
+                assert math.isclose(actual_point[0], expected_point[0], rel_tol=1e-10, abs_tol=1e-9)
+                assert math.isclose(actual_point[1], expected_point[1], rel_tol=1e-10, abs_tol=1e-9)

@@ -213,6 +213,69 @@ one of these launchers in `Animation\ported_demos`:
 All use the same backend options. `--no-reuse-camera-transforms` is a
 separate CPU projection comparison, not another Taichi backend.
 
+### Face-attached mesh edges and `--legacy-mesh-edges`
+
+Mesh grid and accent edges are now drawn face-attached, which skips the line
+occlusion stage for them. This is a CPU drawing change, independent of the
+Taichi backends. Add `--legacy-mesh-edges` to any launcher, alone or with Taichi
+options, to draw those edges the old way for comparison:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --legacy-mesh-edges
+```
+
+Commands for each world that uses the new edges, with the fastest Taichi stages.
+Run the first command of a pair for the new face-attached edges and the second
+for the old line-occluded edges:
+
+**Town** (hill grid, roof, boulder, and floating-island edges):
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --legacy-mesh-edges
+```
+
+**Complex Cave** (rock edges):
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\complex_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\complex_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --legacy-mesh-edges
+```
+
+**Volcano Cave** (rock edges):
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\volcano_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\volcano_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --legacy-mesh-edges
+```
+
+Both caves ship with `MESH_EDGES_ENABLED = False`, so their rock edges are
+hidden and the two commands look and perform the same. To see the difference,
+set `MESH_EDGES_ENABLED = True` in
+[the complex cave world](Animation/ported_demos/complex_cave_hot_reload_world.py)
+or [the volcano cave world](Animation/ported_demos/volcano_cave_hot_reload_world.py)
+and press **Reload world**.
+
+**Wizard Room** (floor battle grid):
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --taichi-projection --taichi-broad-phase
+```
+
+The wizard-room grid is drawn as utility lines, not mesh edges, so
+`--legacy-mesh-edges` does not change it. To compare, set
+`FLOOR_GRID_ENABLED = False` in
+[the open-room world](Animation/ported_demos/open_room_hot_reload_world.py) and
+press **Reload world**.
+
+Drop `--taichi-projection --taichi-broad-phase` from any command for the plain
+Python baseline.
+
+At yaw −35°, pitch 55°, zoom 1.0 and 1100×700, the town's line occlusion
+dropped from 156 ms to 0.2 ms and its total rebuild from 205 ms to 47 ms. See
+[Comparing styled mesh edges](README.md#comparing-styled-mesh-edges) for the
+cave numbers and caveats.
+
 ## Example performance ranking
 
 On November 29, 2026, the headless comparison ran on this Windows machine

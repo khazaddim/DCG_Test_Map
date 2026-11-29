@@ -206,6 +206,8 @@ class WorldRenderPacket:
     world_size: tuple[float, float] | None = None
     billboard: bool = False
     source_id: int | None = None
+    # (edge_key, vertex_slot_a, vertex_slot_b, MeshEdgeStyle) drawn attached to this face.
+    face_edges: tuple[tuple[object, int, int, object], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -235,6 +237,8 @@ class ProjectedRenderEntry:
     source_id: int | None = None
     horizontal_plane: float | None = None
     projection_accelerated: bool = False
+    # (edge_key, MeshEdgeStyle, screen_start, screen_end), already clipped.
+    edge_segments: tuple[tuple[object, object, Vec2, Vec2], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -375,6 +379,9 @@ class RenderStats:
     sort_stats: SortStats | None = None
     reuse_camera_transforms: bool = True
     projection_stats: StageBackendStats = StageBackendStats()
+    styled_edge_segments: int = 0
+    styled_edge_lines: int = 0
+    legacy_mesh_edges: bool = False
 
 
 class RenderSorter(Protocol):

@@ -5,7 +5,7 @@ from itertools import combinations, product
 import dearcygui as dcg
 import pytest
 
-from Animation.draw_in_window_3d_framework import Billboard3D, Box3D, Camera3D, CpuRenderer3D, GroundPlane3D, ImageMaterial, OverlapDepthSorter
+from Animation.draw_in_window_3d_framework import Billboard3D, Box3D, Camera3D, CpuRenderer3D, GroundPlane3D, ImageMaterial, Line3D, LineRenderLayer, OverlapDepthSorter
 from Animation.draw_in_window_3d_framework.math3d import Viewport
 from Animation.draw_in_window_3d_framework.scene import FrameContext
 from Animation.ported_demos import open_room_hot_reload_world as room
@@ -219,12 +219,40 @@ def test_room_rotation_preserves_depth_constraints_without_cycle_fallback(pitch,
         )
 
 
+def floor_grid_lines(scene) -> list[Line3D]:
+    return [obj for obj in scene.iter_visible() if isinstance(obj, Line3D)]
+
+
+def test_floor_grid_covers_the_room_as_utility_lines_over_an_underlay_floor() -> None:
+    candidate = host.load_world_candidate(room)
+    scene, _ = candidate.build_scene()
+    lines = floor_grid_lines(scene)
+    xs = sorted({line.start[0] for line in lines if line.start[0] == line.end[0]})
+    ys = sorted({line.start[1] for line in lines if line.start[1] == line.end[1]})
+    assert xs == [*(index * candidate.FLOOR_GRID_STEP for index in range(23)), candidate.WORLD_W]
+    assert ys == [index * candidate.FLOOR_GRID_STEP for index in range(21)]
+    assert all(line.render_layer is LineRenderLayer.UTILITY for line in lines)
+    planes = [obj for obj in scene.iter_visible() if isinstance(obj, GroundPlane3D)]
+    assert planes and all(plane.material.line_occluder is False for plane in planes)
+    assert candidate.effective_world_flags()["FLOOR_GRID_ENABLED"]
+
+    candidate.FLOOR_GRID_ENABLED = False
+    plain, _ = candidate.build_scene()
+    assert not floor_grid_lines(plain)
+    assert all(
+        obj.material is candidate.FLOOR_MATERIAL
+        for obj in plain.iter_visible() if isinstance(obj, GroundPlane3D)
+    )
+    assert plain.object_count == scene.object_count - len(lines)
+
+
 @pytest.mark.parametrize("flag", ["ROOM_ENABLED", "FURNITURE_ENABLED"])
 def test_disabled_room_groups_remove_geometry_and_collisions(flag) -> None:
     candidate = host.load_world_candidate(room)
     setattr(candidate, flag, False)
     scene, _ = candidate.build_scene()
-    assert scene.object_count == (2 if flag == "ROOM_ENABLED" else 6)
+    grid_lines = 0 if flag == "ROOM_ENABLED" else len(floor_grid_lines(scene))
+    assert scene.object_count == (2 if flag == "ROOM_ENABLED" else 6) + grid_lines
     assert len(candidate.build_collision_world().colliders) == (0 if flag == "ROOM_ENABLED" else 2)
     assert not candidate.effective_world_flags()["FURNITURE_ENABLED"]
     assert candidate.create_road_texture(dcg.Context()) is None

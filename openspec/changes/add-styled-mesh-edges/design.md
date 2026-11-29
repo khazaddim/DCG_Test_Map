@@ -235,30 +235,32 @@ can opt in the same way later.
 - `FLOOR_GRID_STEP`, which defaults to the existing `GRID_STEP`, 4.0
 - `FLOOR_GRID_COLOR`
 
-When the switch is on, each floor piece that `build_scene` currently adds as a
-`GroundPlane3D` is built instead as a `TriangleMesh3D.from_quads` patch. That is
-both the four pieces around the rug cutout and the single plane used when
-furniture is off.
+When the switch is on, the floor gets a battle grid of `UTILITY`-layer `Line3D`
+lines, one per grid coordinate across the whole room, and the floor planes use
+a copy of the floor material with `line_occluder=False`.
 
-- **Cell layout.** Cell boundaries sit on multiples of `FLOOR_GRID_STEP` from
-  the world origin, plus the piece's own bounds. Grid lines therefore stay
-  continuous across pieces, and pieces that are not aligned to the step, such as
-  the rug cutout at 35.2 and 62.8, get narrower edge cells.
-- **Edge classes.** Interior cell sides are tagged `grid`. Sides on a piece
-  boundary are tagged `border`, which by default uses the same style, so the rug
-  edge is still outlined. Diagonals use `None`.
-- **Unchanged.** The floor material, its `z=0`, the rug box, and collisions stay
-  the same.
+- **Why this works.** A non-occluding opaque polygon is a renderer *underlay*:
+  underlays are drawn first, then `UTILITY` lines, then everything else. Nothing
+  in the room sits below the floor, so walls, furniture, and the flush rug box
+  cover the grid by draw order alone. The grid costs no extra polygons to sort
+  and no line occlusion. This is the same mechanism as the town's flat grid.
+- **Cell layout.** Lines sit on multiples of `FLOOR_GRID_STEP` from the world
+  origin, plus the room's far borders at `WORLD_W` and `WORLD_H`.
+- **Room dependency.** `effective_world_flags` reports
+  `FLOOR_GRID_ENABLED` as `ROOM_ENABLED and FLOOR_GRID_ENABLED`, like the other
+  room groups.
+- **Unchanged.** The floor's fill colour, its `z=0`, the floor pieces, the rug
+  box, and collisions stay the same.
 - **Switch off.** With `FLOOR_GRID_ENABLED = False`, the current `GroundPlane3D`
-  floor comes back exactly, for comparison. `effective_world_flags` reports
-  `FLOOR_GRID_ENABLED`.
+  floor with the original `FLOOR_MATERIAL` comes back exactly, for comparison.
 
-**Trade-off:** each grid cell adds two triangles. A 90 × 80 floor at step 4 has
-about 470 cells, or about 940 triangles, where there were 4 planes before. This
-adds work to projection and ordering. The tasks measure it against the current
-floor. If the frame-time increase is large, the default step is coarsened
-before the default is kept on.
-
+**Rejected during implementation: a `from_quads` floor.** The first version
+built each floor piece as a face-attached `from_quads` patch. It was correct,
+but at step 4 it added about 930 floor triangles to sorting: total rebuild time
+went from about 124 ms to 428 ms at the measured view, and still to 224 ms at
+step 8, well over the 25% budget. Face-attached mesh edges are for surfaces that
+are not flat, such as the town hill, roofs, and rocks. A flat floor that nothing
+goes beneath is better served by the underlay path.
 ### 10. `--legacy-mesh-edges` comparison switch
 
 `CpuRenderer3D` gains a `legacy_mesh_edges: bool = False` option, exposed
@@ -278,9 +280,10 @@ still not drawn.
   reproduces today's output. For the hill grid it matches the old `Line3D` grid
   except for the old `+0.08` z-offset. The flag
   `HILL_GRID_STYLE_EDGES_ENABLED=False` remains the exact old-grid comparison.
-- **Telemetry.** The setting is recorded in the telemetry flags as
-  `legacy_mesh_edges`, so exported reports and captures are labelled. Changing
-  it requires a restart, like the Taichi options.
+- **Telemetry.** The setting is recorded in the render-telemetry counters as
+  `legacy_mesh_edges`, next to `styled_edge_segments` and `styled_edge_lines`,
+  so exported reports and the profiling panel are labelled. Changing it
+  requires a restart, like the Taichi options.
 - **Taichi.** It combines with every Taichi option; the expanded lines go
   through the normal line path.
 

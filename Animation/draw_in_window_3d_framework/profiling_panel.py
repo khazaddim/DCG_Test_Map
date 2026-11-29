@@ -162,6 +162,9 @@ class ProfilingPanel:
                 f"first use {sort.get('backend_first_use_ns', 0) / 1e6:.2f} ms"
             )
             self.counters.value += (
+                f"\nMesh edges: {'legacy world lines' if counts.get('legacy_mesh_edges') else 'face-attached'} | "
+                f"styled segments {counts.get('styled_edge_segments', 0)} | "
+                f"styled lines {counts.get('styled_edge_lines', 0)}"
                 f"\nProjection backend: {projection.get('backend', 'python')} | "
                 f"Taichi polygons {projection.get('accelerated_count', 0)} | "
                 f"Python packets {projection.get('python_count', 0)} | "

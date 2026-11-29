@@ -10,6 +10,7 @@ collisions.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import dearcygui as dcg
 
@@ -21,6 +22,8 @@ from Animation.draw_in_window_3d_framework import (
     CollisionWorld,
     GroundPlane3D,
     ImageMaterial,
+    Line3D,
+    LineRenderLayer,
     OutOfBoundsPolicy,
     Scene3D,
     SolidMaterial,
@@ -38,12 +41,22 @@ COLLISION_GAP = 1.0
 AVATAR_START_XY = (66.0, 18.0)
 PART_GAP = 0.2
 RUG_BOUNDS = (35.2, 26.0, 62.8, 46.0)
+# Floor pieces around the recessed rug cutout.
+FLOOR_PIECE_BOUNDS = (
+    (0.0, 0.0, RUG_BOUNDS[0], WORLD_H),
+    (RUG_BOUNDS[2], 0.0, WORLD_W, WORLD_H),
+    (RUG_BOUNDS[0], 0.0, RUG_BOUNDS[2], RUG_BOUNDS[1]),
+    (RUG_BOUNDS[0], RUG_BOUNDS[3], RUG_BOUNDS[2], WORLD_H),
+)
 RUG_TEXTURE_SIZE = (96, 64)
 CRAFT_MAT_TEXTURE_SIZE = (72, 56)
 CRYSTAL_BALL_TEXTURE_SIZE = 64
 
 ROOM_ENABLED = True
 FURNITURE_ENABLED = True
+# Tabletop battle grid on the floor, drawn as utility lines over a non-occluding floor.
+FLOOR_GRID_ENABLED = True
+FLOOR_GRID_STEP = GRID_STEP
 BACK_WALL_ENABLED = True
 LEFT_WALL_ENABLED = True
 FRONT_WALL_ENABLED = False
@@ -51,6 +64,7 @@ RIGHT_WALL_ENABLED = False
 
 SKY_COLOR = (20, 18, 22)
 FLOOR_MATERIAL = SolidMaterial(fill=(93, 65, 43), outline=None, thickness=-1.0, shaded=False)
+FLOOR_GRID_COLOR = (64, 44, 29)
 WALL_MATERIAL = SolidMaterial(fill=(105, 78, 57), outline=(56, 42, 32), thickness=-1.0, shaded=True)
 TRIM_MATERIAL = SolidMaterial(fill=(54, 36, 25), outline=None, thickness=-1.0, shaded=True)
 RUG_MATERIAL = SolidMaterial(fill=(104, 48, 42), outline=(55, 25, 24), thickness=-1.0, shaded=False)
@@ -114,6 +128,7 @@ def effective_world_flags() -> dict[str, bool]:
     return {
         "ROOM_ENABLED": ROOM_ENABLED,
         "FURNITURE_ENABLED": ROOM_ENABLED and FURNITURE_ENABLED,
+        "FLOOR_GRID_ENABLED": ROOM_ENABLED and FLOOR_GRID_ENABLED,
         "BACK_WALL_ENABLED": ROOM_ENABLED and BACK_WALL_ENABLED,
         "LEFT_WALL_ENABLED": ROOM_ENABLED and LEFT_WALL_ENABLED,
         "FRONT_WALL_ENABLED": ROOM_ENABLED and FRONT_WALL_ENABLED,
@@ -310,18 +325,32 @@ def add_crystal_ball_table(scene: Scene3D, crystal_ball_texture: dcg.Texture | N
     )
 
 
+def floor_material() -> SolidMaterial:
+    # The battle grid is drawn as utility lines between the floor and everything
+    # else, so the floor must be a non-occluding underlay emitted before them.
+    return replace(FLOOR_MATERIAL, line_occluder=False) if effective_world_flags()["FLOOR_GRID_ENABLED"] else FLOOR_MATERIAL
+
+
+def add_floor_grid(scene: Scene3D) -> None:
+    """Tabletop battle grid; furniture, walls, and the rug cover it by draw order alone."""
+    columns = int(WORLD_W // FLOOR_GRID_STEP)
+    rows = int(WORLD_H // FLOOR_GRID_STEP)
+    xs = sorted({index * FLOOR_GRID_STEP for index in range(columns + 1)} | {WORLD_W})
+    ys = sorted({index * FLOOR_GRID_STEP for index in range(rows + 1)} | {WORLD_H})
+    for x in xs:
+        scene.add(Line3D(start=(x, 0.0, 0.0), end=(x, WORLD_H, 0.0), color=FLOOR_GRID_COLOR,
+                         thickness=-1.0, render_layer=LineRenderLayer.UTILITY))
+    for y in ys:
+        scene.add(Line3D(start=(0.0, y, 0.0), end=(WORLD_W, y, 0.0), color=FLOOR_GRID_COLOR,
+                         thickness=-1.0, render_layer=LineRenderLayer.UTILITY))
+
 def build_scene(road_texture: dcg.Texture | None = None) -> tuple[Scene3D, Box3D]:
     """Build the selected walls, open ceiling, and simple furniture."""
     scene = Scene3D(background=SKY_COLOR)
     if ROOM_ENABLED and FURNITURE_ENABLED:
         # Recess the thin rug box into the floor cutout so its top stays flush.
-        for bounds in (
-            (0.0, 0.0, 35.2, WORLD_H),
-            (62.8, 0.0, WORLD_W, WORLD_H),
-            (35.2, 0.0, 62.8, 26.0),
-            (35.2, 46.0, 62.8, WORLD_H),
-        ):
-            scene.add(GroundPlane3D(bounds=bounds, z=0.0, material=FLOOR_MATERIAL))
+        for bounds in FLOOR_PIECE_BOUNDS:
+            scene.add(GroundPlane3D(bounds=bounds, z=0.0, material=floor_material()))
         x0, y0, x1, y1 = RUG_BOUNDS
         top_material = (
             ImageMaterial(
@@ -338,7 +367,9 @@ def build_scene(road_texture: dcg.Texture | None = None) -> tuple[Scene3D, Box3D
             face_materials=(None, top_material, None, None, None, None),
         ))
     else:
-        scene.add(GroundPlane3D(bounds=(0.0, 0.0, WORLD_W, WORLD_H), z=0.0, material=FLOOR_MATERIAL))
+        scene.add(GroundPlane3D(bounds=(0.0, 0.0, WORLD_W, WORLD_H), z=0.0, material=floor_material()))
+    if effective_world_flags()["FLOOR_GRID_ENABLED"]:
+        add_floor_grid(scene)
 
     if ROOM_ENABLED:
         for _name, (x, y), (width, depth) in enabled_wall_specs():

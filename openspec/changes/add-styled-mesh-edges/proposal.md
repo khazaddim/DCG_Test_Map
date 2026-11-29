@@ -60,11 +60,12 @@ and with the stock DearCyGui primitives.
   and thicknesses. The same world can then be profiled both ways with no world
   edits, and the difference is purely the drawing method.
 - **Wizard room.** The open-room world (`open_room_hot_reload_world.py`) gets a
-  tabletop battle grid on its floor, controlled by a world switch. The floor
-  pieces around the rug are built with `from_quads` using grid-cell quads. Cell
-  sides are drawn as grid lines and the diagonals are hidden. Furniture and
-  walls hide the grid through normal painter ordering, with no line-occlusion
-  work.
+  tabletop battle grid on its floor, controlled by a world switch. The grid is
+  drawn as `UTILITY` lines over a non-occluding (underlay) floor, the same
+  mechanism as the town's flat grid. Furniture, walls, and the rug hide the
+  grid through draw order, with no extra polygons and no line-occlusion work.
+  A `from_quads` floor was tried first and rejected because the extra floor
+  triangles made sorting too slow.
   - It is profiled with its own launcher,
     `wizard_room_hot_reload_profiling.py`, which already exists.
 - Worlds without edge lines are not changed.
@@ -114,7 +115,7 @@ None.
   `volcano_cave_hot_reload_world.py`: their `ROCK_EDGES` style switches to
   face-attached drawing.
 - `Animation/ported_demos/open_room_hot_reload_world.py` (the wizard room): a
-  floor battle grid built from quad cells.
+  floor battle grid of utility lines over an underlay floor.
 - Tests in `tests/` for tagging, ownership, clipping, and avoiding the
   line-occlusion pass.
 - Documentation: `README.md`, `TAICHI_DEMO_MODES.md`, `HIGH_LEVEL_DESIGN.md`, and the

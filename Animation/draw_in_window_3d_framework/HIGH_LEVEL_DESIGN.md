@@ -484,6 +484,68 @@ subset. Large all-cell translucent models require a depth-aware or
 order-independent backend and are not a correctness target for
 `CpuRenderer3D`.
 
+#### Styled and Face-Attached Mesh Edges
+
+`TriangleMesh3D` edges can be classed per edge and drawn *face-attached*
+instead of as standalone world lines:
+
+- `edge_classes` gives one class name (or `None`) per triangle side, in the
+  order a-b, b-c, c-a. A shared edge must not get two different classes.
+- `edge_styles` maps each class to a `MeshEdgeStyle`, or to `None` to hide
+  that class. It cannot be combined with `edges`.
+- `TriangleMesh3D.from_quads` splits quads `(a, b, c, d)` into
+  `(a, b, c)` and `(a, c, d)`, takes one class per quad side, and gives the
+  added a-c diagonal `diagonal_class` (`"diagonal"`), which is hidden unless
+  it has a style. This is the engineering grid case: square edges drawn, cell
+  diagonals not.
+- Classed edges are always face-attached. `MeshEdgeStyle(face_attached=True)`
+  makes a plain `edges` accent style face-attached too.
+
+Each face-attached edge is projected from its face's original camera-space
+edges, so near-plane and viewport cuts never create edge lines. Each frame, the
+*last* emitted face that carries an edge key owns it, and the edge's
+`DrawLine` is drawn immediately after that face. Nearer faces drawn later
+cover it by painter order, so these edges skip line occlusion entirely. Caveat:
+a different object drawn later at the same screen position, such as a decal
+lying on the surface, can cover half of the stroke, as with material outlines.
+
+`CpuRenderer3D(legacy_mesh_edges=True)` (launcher switch
+`--legacy-mesh-edges`) turns every face-attached edge back into one
+standalone line-occluded world line per edge, for performance comparison. Render
+stats report `legacy_mesh_edges`, `styled_edge_segments`, and
+`styled_edge_lines`.
+
+For a flat floor that nothing goes beneath, `UTILITY` `Line3D` grid lines over
+a material with `line_occluder=False` are cheaper still, because the floor is
+drawn as an underlay with no extra polygons to sort.
+
+```python
+from Animation.draw_in_window_3d_framework import (
+    CpuRenderer3D, MeshEdgeStyle, Scene3D, SolidMaterial, TriangleMesh3D,
+)
+
+# A 2 x 1 patch of grid cells on a gentle slope.
+vertices = [(x * 4.0, y * 4.0, 0.5 * x) for y in range(2) for x in range(3)]
+quads = [(0, 1, 4, 3), (1, 2, 5, 4)]
+hill = TriangleMesh3D.from_quads(
+    vertices,
+    quads,
+    SolidMaterial(fill=(92, 130, 70), outline=None),
+    # One class per quad side: a-b, b-c, c-d, d-a.
+    quad_edge_classes=[("minor", "major", "minor", "minor"), ("minor", "minor", "minor", "major")],
+    edge_styles={
+        "major": MeshEdgeStyle(color=(40, 55, 35), thickness=-2.0),
+        "minor": MeshEdgeStyle(color=(60, 80, 50), thickness=-1.0),
+        "diagonal": None,  # the split diagonals are not drawn
+    },
+)
+scene = Scene3D()
+scene.add(hill)
+
+# Draw the same edges as standalone, line-occluded world lines for comparison.
+legacy_renderer = CpuRenderer3D(legacy_mesh_edges=True)
+```
+
 #### Engineering Mesh Usage Examples
 
 These examples are pseudocode. File parsing, finite-element calculations, cell

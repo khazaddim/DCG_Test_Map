@@ -469,3 +469,24 @@ def test_backend_instance_survives_world_reload(monkeypatch, tmp_path) -> None:
     assert not controller.viewport.renderer.reuse_camera_transforms
     assert fake_ti.init_calls == 1
     panel.window.delete_item()
+
+
+def test_legacy_mesh_edges_option_reaches_build_ui_alone_and_with_taichi_options(monkeypatch) -> None:
+    assert not town_hot_reload_profiling.parse_args([]).legacy_mesh_edges
+    combined = town_hot_reload_profiling.parse_args(
+        ["--legacy-mesh-edges", "--taichi-projection", "--taichi-broad-phase"],
+    )
+    assert combined.legacy_mesh_edges and combined.taichi_projection and combined.taichi_broad_phase
+
+    context = SimpleNamespace(viewport=SimpleNamespace(initialize=lambda **_kwargs: None), running=False)
+    panel = SimpleNamespace(shutdown=lambda: None)
+    calls = []
+    monkeypatch.setattr(town_hot_reload_profiling.dcg, "Context", lambda: context)
+    monkeypatch.setattr(
+        town_hot_reload_profiling, "build_ui",
+        lambda _context, **kwargs: calls.append(kwargs) or (object(), panel),
+    )
+    town_hot_reload_profiling.main(argv=["--legacy-mesh-edges"])
+    town_hot_reload_profiling.main(argv=[])
+
+    assert [options["legacy_mesh_edges"] for options in calls] == [True, False]

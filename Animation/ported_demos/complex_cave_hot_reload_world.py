@@ -76,7 +76,7 @@ WALL_MATERIAL = SolidMaterial(fill=(138, 126, 109), outline=None, shaded=True)
 CEILING_MATERIAL = SolidMaterial(fill=(112, 106, 99), outline=None, shaded=True)
 PILLAR_MATERIAL = SolidMaterial(fill=(124, 113, 95), outline=None, shaded=True)
 AVATAR_MATERIAL = SolidMaterial(fill=(244, 190, 65), outline=(49, 35, 24), shaded=True)
-ROCK_EDGES = MeshEdgeStyle(color=(47, 43, 39), thickness=-1.0)
+ROCK_EDGES = MeshEdgeStyle(color=(47, 43, 39), thickness=-1.0, face_attached=True)
 RIPPLE_COLOR = (62, 88, 89)
 PILLAR_SPECS = (
     (625.0, 480.0, 36.0, 140.0),

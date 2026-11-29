@@ -177,6 +177,39 @@ the rolling window in each run. For an introduction to the rendering phases
 and how the polygon data is reused, see
 [Camera transform reuse](Animation/draw_in_window_3d_framework/CAMERA_TRANSFORM_REUSE.md).
 
+### Comparing styled mesh edges
+
+Grid lines and accent edges that belong to a mesh (the town hill grid, roof,
+boulder, and floating-island edges, and the cave rock edges) are drawn
+*face-attached*: each edge is drawn right after the face that owns it, so later,
+nearer faces cover it by painter order and the edge never goes through the
+expensive line-occlusion stage. To compare against the old drawing, restart any
+profiling launcher with `--legacy-mesh-edges`. It draws the same edges, with the
+same colours and thicknesses, as standalone world lines through line occlusion,
+and combines with every Taichi option:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --legacy-mesh-edges
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --legacy-mesh-edges --taichi-projection --taichi-broad-phase
+```
+
+The profiling panel's `Mesh edges:` line and the JSON/CSV
+`counters.legacy_mesh_edges`, `counters.styled_edge_segments`, and
+`counters.styled_edge_lines` identify the mode. Measured medians at yaw −35°,
+pitch 55°, zoom 1.0, world centre, 1100×700 (Python backends):
+
+| World | Line occlusion, legacy → face-attached | Total rebuild, legacy → face-attached |
+| --- | --- | --- |
+| Town (defaults) | 156 ms → 0.2 ms | 205 ms → 47 ms |
+| Complex cave, `MESH_EDGES_ENABLED = True` | 6,990 ms → 327 ms | 7,347 ms → 580 ms |
+| Volcano cave, `MESH_EDGES_ENABLED = True` (one sample) | 36,048 ms → 3,617 ms | 37,342 ms → 4,731 ms |
+
+The caves ship with `MESH_EDGES_ENABLED = False`, so their default frames do not
+change: their remaining line-occlusion cost comes from free-standing `Line3D`s
+(complex-cave water ripples and volcano bridge stripes). A face-attached edge can
+still be half-covered by a *different* object drawn later at the same screen
+position, such as a road lying on the hill, as with material outlines.
+
 ## Interactive cave CPU profiling
 
 Run the [cave profiling example](Animation/ported_demos/cave_hot_reload_profiling.py):
@@ -424,6 +457,16 @@ through the shared profiling host. The town host's `WORLD_MODULE_NAME` switch
 is no longer needed to profile it. Profiling output goes to gitignored
 `profiling-output\wizard-room\`.
 
+The floor has a tabletop battle grid, controlled by `FLOOR_GRID_ENABLED`
+(default `True`), `FLOOR_GRID_STEP` (default `GRID_STEP`, 4.0), and
+`FLOOR_GRID_COLOR` in the world file; edit and press **Reload world** to
+compare. The grid is a set of `UTILITY` lines over a non-occluding floor, so
+walls, furniture, and the rug cover it by draw order without line occlusion or
+extra polygons. At the measured view above, the total rebuild was about 134 ms
+with the grid off and 127–141 ms with it on, within noise. A first version that
+built the floor from grid-cell quads cost 428 ms at step 4 (224 ms at step 8)
+because of the extra floor triangles to sort, and was dropped.
+
 ## Interactive town CPU profiling
 
 Run the [profiling town](Animation/ported_demos/town_hot_reload_profiling.py):
@@ -523,6 +566,13 @@ every hill triangle, including diagonals. It defaults to `False`; when enabled
 it overrides `HILL_GRID_ENABLED`. The current renderer draws these outlines as
 separate lines attached to each face, without the world-line occlusion pass;
 this emulates the appearance but not the node count of integrated outlines.
+
+`HILL_GRID_STYLE_EDGES_ENABLED` (default `True`) draws the hill grid as
+face-attached edges of the hill mesh: grid-cell sides get the major or minor
+grid style, and the cell diagonals are not drawn. This removes the hill grid
+from line occlusion and also fixes major lines that used to be drawn dashed.
+Set it to `False` and reload for the previous separate `Line3D` grid.
+`HILL_TRIANGLE_OUTLINES_ENABLED` still takes priority over both.
 
 `HILL_ENABLED` controls geometry and support; `TERRAIN_FOLLOWING_ENABLED`
 controls traversal policy. Effective flags show dependent features as off when

@@ -327,6 +327,10 @@ Key parameters:
 - `triangles` stores triples of vertex indices.
 - `material` can be one shared material for all triangles.
 - `edges` optionally emits one line packet per unique mesh edge.
+- `edge_classes` plus `edge_styles` style each edge by class instead; a class
+  mapped to `None` is hidden. `TriangleMesh3D.from_quads(vertices, quads,
+  material, quad_edge_classes=..., edge_styles=...)` builds a grid-cell mesh
+  whose split diagonals use the hidden-by-default `"diagonal"` class.
 - `cull_back_faces` should usually stay on for opaque solids.
 
 Prefer over nearby alternatives:
@@ -406,6 +410,20 @@ material change. It is the right place to compose `GroundPlane3D`, `Box3D`,
 Use `MeshEdgeStyle` only when edge packets explain form, as in demo 15's roof
 ridges and eaves. Skip it when the roof already reads clearly; smaller models
 should not assume every mesh needs edge accents.
+
+Face-attached edges (`edge_classes`/`edge_styles`, or
+`MeshEdgeStyle(face_attached=True)`) are drawn straight after the last face
+that owns them, so nearer faces hide them by painter order and they skip the
+expensive line-occlusion stage. Prefer them for grids and accents on surfaces
+that are not flat, such as hills, roofs, and rocks. Caveat: another object drawn
+later at the same screen position, such as a decal on the surface, can cover
+half of the stroke. For a flat floor that nothing goes beneath, prefer
+`UTILITY` `Line3D` grid lines over a floor material with `line_occluder=False`
+(the town flat grid and the wizard-room floor grid); a `from_quads` floor adds
+many polygons to sort. `CpuRenderer3D(legacy_mesh_edges=True)`, or the
+`--legacy-mesh-edges` launcher switch, draws face-attached edges as old-style
+occluded world lines for comparison. Full example:
+[HIGH_LEVEL_DESIGN.md](../../../Animation/draw_in_window_3d_framework/HIGH_LEVEL_DESIGN.md#styled-and-face-attached-mesh-edges).
 
 ### `ProjectionPipeline`
 

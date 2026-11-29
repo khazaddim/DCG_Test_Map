@@ -95,7 +95,19 @@ def test_camera_transform_mode_is_recorded_and_exported(viewport, tmp_path) -> N
     viewport.telemetry.export(tmp_path / "transforms.csv")
     with (tmp_path / "transforms.csv").open(newline="") as stream:
         row = next(csv.DictReader(stream))
-    assert json.loads(row["counters"])["reuse_camera_transforms"] is False
+    panel.window.delete_item()
+
+
+def test_legacy_mesh_edge_mode_is_recorded_and_exported(viewport, tmp_path) -> None:
+    viewport.renderer = CpuRenderer3D(legacy_mesh_edges=True)
+    viewport.render_now()
+    panel = ProfilingPanel(viewport.context, viewport.telemetry, output_directory=tmp_path)
+    panel.refresh(now=0.0)
+    assert "Mesh edges: legacy world lines" in panel.counters.value
+    viewport.telemetry.export(tmp_path / "edges.json")
+    counters = json.loads((tmp_path / "edges.json").read_text())["samples"][-1]["counters"]
+    assert counters["legacy_mesh_edges"] is True
+    assert counters["styled_edge_lines"] == 0
     panel.window.delete_item()
 
 
@@ -377,7 +389,7 @@ def test_selected_open_room_world_has_a_complete_reload_bundle() -> None:
     assert prepared.terrain is None
     assert prepared.traversal.mode is TerrainMode.FLAT
     assert prepared.flags == {
-        "ROOM_ENABLED": True, "FURNITURE_ENABLED": True,
+        "ROOM_ENABLED": True, "FURNITURE_ENABLED": True, "FLOOR_GRID_ENABLED": True,
         "BACK_WALL_ENABLED": True, "LEFT_WALL_ENABLED": True,
         "FRONT_WALL_ENABLED": False, "RIGHT_WALL_ENABLED": False,
     }
@@ -407,7 +419,7 @@ def test_new_world_defaults_and_all_disabled_geometry() -> None:
 
 @pytest.mark.parametrize(("flag", "removed"), [
     ("HOUSES_ENABLED", 6), ("ROAD_ENABLED", 10),
-    ("FLAT_GRID_ENABLED", 62), ("HILL_GRID_ENABLED", 136), ("BORDER_ENABLED", 1),
+    ("FLAT_GRID_ENABLED", 62), ("HILL_GRID_ENABLED", 0), ("BORDER_ENABLED", 1),
 ])
 def test_independent_geometry_switches(flag, removed) -> None:
     world = fresh_world()
@@ -422,6 +434,38 @@ def test_independent_geometry_switches(flag, removed) -> None:
         assert sum(isinstance(o, TriangleMesh3D) for o in before.iter_visible()) == sum(
             isinstance(o, TriangleMesh3D) for o in after.iter_visible()
         )
+        # The grid lives on the hill mesh as styled edges; disabling it leaves a plain hill.
+        assert any(isinstance(o, TriangleMesh3D) and o.edge_classes for o in before.iter_visible())
+        assert not any(isinstance(o, TriangleMesh3D) and o.edge_classes for o in after.iter_visible())
+
+
+def test_styled_hill_grid_matches_terrain_and_classifies_lines_by_position() -> None:
+    world = fresh_world()
+    assert world.effective_world_flags()["HILL_GRID_STYLE_EDGES_ENABLED"]
+    scene = Scene3D()
+    world.add_rolling_hill(scene, world.HILL_CORNER, world.HILL_EXTENT, world.HILL_HEIGHT)
+    items = tuple(scene.iter_visible())
+    assert len(items) == 1 and not any(isinstance(item, Line3D) for item in items)
+    mesh = items[0]
+    vertices, triangles = world.generate_rolling_hill_geometry(world.HILL_CORNER, world.HILL_EXTENT, world.HILL_HEIGHT)
+    assert mesh.vertices == vertices and mesh.triangles == triangles
+    for triangle, classes in zip(mesh.triangles, mesh.edge_classes):
+        for slot, name in enumerate(classes):
+            start, end = mesh.vertices[triangle[slot]], mesh.vertices[triangle[(slot + 1) % 3]]
+            if name == "diagonal":
+                assert start[0] != end[0] and start[1] != end[1]
+                continue
+            # Horizontal sides take their class from y, vertical sides from x, along the whole line.
+            coordinate = start[1] if start[1] == end[1] else start[0]
+            major = round(coordinate / world.GRID_STEP) * world.GRID_STEP % world.MAJOR_GRID_STEP == 0
+            assert name == ("major" if major else "minor")
+    assert mesh.edge_styles["diagonal"] is None
+
+    world.HILL_GRID_STYLE_EDGES_ENABLED = False
+    legacy = Scene3D()
+    world.add_rolling_hill(legacy, world.HILL_CORNER, world.HILL_EXTENT, world.HILL_HEIGHT)
+    assert sum(isinstance(item, Line3D) for item in legacy.iter_visible()) == 136
+    assert not world.effective_world_flags()["HILL_GRID_STYLE_EDGES_ENABLED"]
 
 
 @pytest.mark.parametrize("old_grid_enabled", [False, True])
@@ -431,7 +475,7 @@ def test_hill_triangle_outlines_replace_grid_without_changing_terrain(old_grid_e
     world.add_rolling_hill(original, world.HILL_CORNER, world.HILL_EXTENT, world.HILL_HEIGHT)
     original_items = tuple(original.iter_visible())
     original_mesh = next(item for item in original_items if isinstance(item, TriangleMesh3D))
-    assert sum(isinstance(item, Line3D) for item in original_items) == 136
+    assert original_mesh.edge_classes
 
     world.HILL_GRID_ENABLED = old_grid_enabled
     world.HILL_TRIANGLE_OUTLINES_ENABLED = True

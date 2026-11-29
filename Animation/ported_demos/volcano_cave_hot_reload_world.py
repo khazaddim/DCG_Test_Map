@@ -87,7 +87,7 @@ DOME_MATERIALS = tuple(
 )
 ROCK_MATERIAL = SolidMaterial(fill=(91, 87, 80), outline=None, shaded=True)
 AVATAR_MATERIAL = SolidMaterial(fill=(246, 202, 91), outline=(42, 30, 22), shaded=True)
-ROCK_EDGES = MeshEdgeStyle(color=(43, 39, 34), thickness=-1.0)
+ROCK_EDGES = MeshEdgeStyle(color=(43, 39, 34), thickness=-1.0, face_attached=True)
 BRIDGE_LINE_COLOR = (54, 49, 42)
 
 # Offsets from the dome center, footprint radius, and boulder height.

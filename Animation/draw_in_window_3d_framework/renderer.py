@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import replace
+from functools import lru_cache
 from math import isfinite
 from typing import Iterable, Protocol, Sequence, TYPE_CHECKING
 
 import dearcygui as dcg
 
-from .math3d import Camera3D, ProjectionPipeline, Vec2, Vec3, Viewport, shade_directional
+from .math3d import (
+    Camera3D, ProjectionPipeline, Vec2, Vec3, Viewport, clip_line_near, clip_line_to_viewport,
+    shade_directional,
+)
 from .profiling import StageMeasurements
 from .objects import _material_is_translucent
 from .scene import (
@@ -55,6 +59,11 @@ class PreparedDrawEntry:
 def clear_drawing_list(layer: dcg.DrawingList) -> None:
     for child in list(layer.children):
         child.delete_item()
+
+
+@lru_cache(maxsize=256)
+def _legacy_edge_material(color: object, thickness: float) -> SolidMaterial:
+    return SolidMaterial(fill=None, outline=color, thickness=thickness, shaded=False, line_occluder=False)  # type: ignore[arg-type]
 
 
 def _screen_lerp(p0: tuple[float, float], p1: tuple[float, float], amount: float) -> tuple[float, float]:
@@ -161,11 +170,16 @@ class CpuRenderer3D:
     def __init__(
         self, sorter: RenderSorter | None = None, *, reuse_camera_transforms: bool = True,
         projection_backend: ProjectionBackend | None = None,
+        legacy_mesh_edges: bool = False,
     ) -> None:
         self.sorter = sorter or OverlapDepthSorter()
         self.reuse_camera_transforms = reuse_camera_transforms
         self.projection_backend = projection_backend
+        # Draw face-attached/styled mesh edges as standalone occluded world lines, for comparison.
+        self.legacy_mesh_edges = legacy_mesh_edges
         self.last_projection_stats = StageBackendStats()
+        self.last_styled_edge_segments = 0
+        self.last_styled_edge_lines = 0
         self.depth_epsilon = 1e-5
         self._persistent_overlays: dict[object, PersistentOverlayState] = {}
 
@@ -241,10 +255,50 @@ class CpuRenderer3D:
             sort_stats=sorted_result.sort_stats,
             reuse_camera_transforms=self.reuse_camera_transforms,
             projection_stats=self.last_projection_stats,
+            styled_edge_segments=self.last_styled_edge_segments,
+            styled_edge_lines=self.last_styled_edge_lines,
+            legacy_mesh_edges=self.legacy_mesh_edges,
         )
 
     def collect_packets(self, scene: Scene3D, frame: FrameContext) -> tuple[WorldRenderPacket, ...]:
-        return tuple(self._collect_packets(scene, frame))
+        packets = tuple(self._collect_packets(scene, frame))
+        if self.legacy_mesh_edges:
+            return self._expand_legacy_mesh_edges(packets)
+        return packets
+
+    @staticmethod
+    def _expand_legacy_mesh_edges(packets: Sequence[WorldRenderPacket]) -> tuple[WorldRenderPacket, ...]:
+        """Replace face edges with standalone world lines, as MeshEdgeStyle accent edges used to be drawn."""
+        expanded: list[WorldRenderPacket] = []
+        emitted: set[object] = set()
+        pending: list[WorldRenderPacket] = []
+        pending_keys: frozenset[object] = frozenset()
+        for packet in packets:
+            keys = frozenset(edge[0] for edge in packet.face_edges)
+            # A translucent face's reversed twin follows it with the same keys;
+            # lines go after both, matching the old per-triangle emission order.
+            if pending and keys != pending_keys:
+                expanded.extend(pending)
+                pending = []
+            if not packet.face_edges:
+                expanded.append(packet)
+                continue
+            expanded.append(replace(packet, face_edges=()))
+            pending_keys = keys
+            for key, slot_a, slot_b, style in packet.face_edges:
+                if key in emitted:
+                    continue
+                emitted.add(key)
+                pending.append(WorldRenderPacket(
+                    kind="line",
+                    points=(packet.points[slot_a], packet.points[slot_b]),
+                    material=_legacy_edge_material(style.color, style.thickness),
+                    line_render_layer=style.render_layer,
+                    line_occluder=False,
+                    source_id=packet.source_id,
+                ))
+        expanded.extend(pending)
+        return tuple(expanded)
 
     def project_packets(
         self, packets: Iterable[WorldRenderPacket], frame: FrameContext,
@@ -395,11 +449,32 @@ class CpuRenderer3D:
             pmax=(frame.viewport.width, frame.viewport.height),
             fill=scene.background, color=0, thickness=-1,
         )
+        prepared = tuple(prepared)
+        # The last entry in draw order carrying an edge owns it, so no later
+        # adjacent fill can cover half of its stroke and it is drawn only once.
+        edge_owners: dict[object, int] = {}
+        segment_count = 0
+        for index, draw in enumerate(prepared):
+            for segment in draw.entry.edge_segments:
+                edge_owners[segment[0]] = index
+            segment_count += len(draw.entry.edge_segments)
+        line_count = 0
         emitted_count = 1
-        for draw in prepared:
+        for index, draw in enumerate(prepared):
             emitted_count += self._emit_entry(
                 context, target, draw.entry, frame, (), line_segments=draw.line_segments,
             )
+            for key, style, start, end in draw.entry.edge_segments:
+                if edge_owners[key] != index:
+                    continue
+                dcg.DrawLine(
+                    context, parent=target, p1=start, p2=end,
+                    color=style.color, thickness=style.thickness,
+                )
+                line_count += 1
+        emitted_count += line_count
+        self.last_styled_edge_segments = segment_count
+        self.last_styled_edge_lines = line_count
         if persistent_overlay_target is not None:
             self._sync_persistent_overlays(context, persistent_overlay_target, overlay_entries, frame)
         return emitted_count
@@ -570,6 +645,10 @@ class CpuRenderer3D:
                 source_id=packet.source_id,
                 horizontal_plane=horizontal_plane,
                 projection_accelerated=accelerated_projection is not None,
+                edge_segments=(
+                    self._project_face_edges(packet.face_edges, raw_camera_points, frame)
+                    if packet.face_edges else ()
+                ),
             )
 
         if packet.kind == "line":
@@ -617,6 +696,32 @@ class CpuRenderer3D:
             )
 
         return None
+
+    def _project_face_edges(
+        self,
+        face_edges: tuple[tuple[object, int, int, object], ...],
+        camera_points: Sequence[Vec3],
+        frame: FrameContext,
+    ) -> tuple[tuple[object, object, Vec2, Vec2], ...]:
+        # Project the face's original edges, not the clipped polygon outline, so
+        # near-plane and viewport cuts never get a line.
+        camera = frame.camera
+        viewport = frame.viewport
+        near_plane = camera.near_plane
+        segments = []
+        for key, slot_a, slot_b, style in face_edges:
+            clipped_camera = clip_line_near(camera_points[slot_a], camera_points[slot_b], near_plane)
+            if clipped_camera is None:
+                continue
+            clipped_screen = clip_line_to_viewport(
+                camera.camera_to_screen(clipped_camera[0], viewport),
+                camera.camera_to_screen(clipped_camera[1], viewport),
+                viewport,
+            )
+            if clipped_screen is None:
+                continue
+            segments.append((key, style, clipped_screen[0], clipped_screen[1]))
+        return tuple(segments)
 
     def _is_face_visible(self, packet: WorldRenderPacket, frame: FrameContext) -> bool:
         if packet.normal is None or not packet.points:

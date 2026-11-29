@@ -55,6 +55,8 @@ HOUSES_ENABLED = True
 ROAD_ENABLED = True
 FLAT_GRID_ENABLED = True
 HILL_GRID_ENABLED = True
+# Draw the hill grid as face-attached mesh edges (no line occlusion, hidden diagonals).
+HILL_GRID_STYLE_EDGES_ENABLED = True
 HILL_TRIANGLE_OUTLINES_ENABLED = False
 BORDER_ENABLED = True
 MESH_EDGES_ENABLED = True
@@ -75,13 +77,15 @@ BORDER_COLOR = (178, 146, 88)
 HILL_GRID_MAJOR_COLOR = (176, 182, 178)
 HILL_GRID_MINOR_COLOR = (138, 148, 141)
 HILL_TRIANGLE_OUTLINE_COLOR = (160, 160, 160)
+HILL_GRID_MAJOR_EDGES = MeshEdgeStyle(color=HILL_GRID_MAJOR_COLOR, thickness=-2.0)
+HILL_GRID_MINOR_EDGES = MeshEdgeStyle(color=HILL_GRID_MINOR_COLOR, thickness=-1.0)
 HILL_MATERIAL = SolidMaterial(fill=(92, 132, 82), outline=None, thickness=-1.0, shaded=True)
 BOULDER_MATERIAL = SolidMaterial(fill=(116, 119, 116), outline=(58, 62, 60), thickness=-1.0, shaded=True)
-BOULDER_EDGES = MeshEdgeStyle(color=(72, 76, 74), thickness=-1.0)
+BOULDER_EDGES = MeshEdgeStyle(color=(72, 76, 74), thickness=-1.0, face_attached=True)
 HOUSE_WALL_MATERIAL = SolidMaterial(fill=(146, 154, 150), outline=(54, 62, 66), thickness=-1.0)
 GABLE_ROOF_MATERIAL = SolidMaterial(fill=(178, 76, 54), outline=(74, 43, 36), thickness=-1.0)
 HIP_ROOF_MATERIAL = SolidMaterial(fill=(67, 112, 139), outline=(27, 50, 65), thickness=-1.0)
-ROOF_EDGES = MeshEdgeStyle(color=(34, 38, 40, 155), thickness=-1.0)
+ROOF_EDGES = MeshEdgeStyle(color=(34, 38, 40, 155), thickness=-1.0, face_attached=True)
 ARCH_MATERIAL = SolidMaterial(fill=(184, 164, 126), outline=(92, 76, 56), thickness=-1.0, shaded=True)
 HOUSE_SPECS = (
     ((35.0, 30.0), (20.0, 18.0), 12.0, "gable"),
@@ -118,7 +122,7 @@ FLOATING_ISLAND_RING_COUNT = 5
 FLOATING_ISLAND_SEGMENTS = 16
 FLOATING_ISLAND_TOP_MATERIAL = SolidMaterial(fill=(88, 142, 74), outline=None, thickness=-1.0, shaded=True)
 FLOATING_ISLAND_ROCK_MATERIAL = SolidMaterial(fill=(122, 118, 110), outline=(56, 53, 48), thickness=-1.0, shaded=True)
-FLOATING_ISLAND_ROCK_EDGES = MeshEdgeStyle(color=(54, 51, 46, 150), thickness=-1.0)
+FLOATING_ISLAND_ROCK_EDGES = MeshEdgeStyle(color=(54, 51, 46, 150), thickness=-1.0, face_attached=True)
 FLOATING_ISLAND_TRUNK_MATERIAL = SolidMaterial(fill=(96, 66, 42), outline=(46, 34, 24), thickness=-1.0, shaded=True)
 FLOATING_ISLAND_CANOPY_MATERIAL = SolidMaterial(fill=(52, 108, 58), outline=(28, 58, 34), thickness=-1.0, shaded=True)
 FLOATING_ISLAND_TREE_SIDES = 8
@@ -142,6 +146,7 @@ def effective_world_flags() -> dict[str, bool]:
     }
     flags["ROAD_TEXTURE_ENABLED"] = ROAD_ENABLED and ROAD_TEXTURE_ENABLED
     flags["HILL_GRID_ENABLED"] = HILL_ENABLED and HILL_GRID_ENABLED and not HILL_TRIANGLE_OUTLINES_ENABLED
+    flags["HILL_GRID_STYLE_EDGES_ENABLED"] = flags["HILL_GRID_ENABLED"] and HILL_GRID_STYLE_EDGES_ENABLED
     flags["HILL_TRIANGLE_OUTLINES_ENABLED"] = HILL_ENABLED and HILL_TRIANGLE_OUTLINES_ENABLED
     flags["TERRAIN_FOLLOWING_ENABLED"] = HILL_ENABLED and TERRAIN_FOLLOWING_ENABLED
     flags["WINDMILL_ENABLED"] = TOWER_ENABLED and WINDMILL_ENABLED
@@ -611,6 +616,9 @@ def add_rolling_hill(
         replace(HILL_MATERIAL, outline=HILL_TRIANGLE_OUTLINE_COLOR)
         if HILL_TRIANGLE_OUTLINES_ENABLED else HILL_MATERIAL
     )
+    if HILL_GRID_ENABLED and HILL_GRID_STYLE_EDGES_ENABLED and not HILL_TRIANGLE_OUTLINES_ENABLED:
+        scene.add(build_styled_hill_grid_mesh(vertices, extent, material))
+        return
     scene.add(TriangleMesh3D(vertices=vertices, triangles=triangles, material=material, cull_back_faces=False))
     if not HILL_GRID_ENABLED or HILL_TRIANGLE_OUTLINES_ENABLED:
         return
@@ -651,6 +659,47 @@ def add_rolling_hill(
                     render_layer=LineRenderLayer.WORLD,
                 )
             )
+
+
+def build_styled_hill_grid_mesh(
+    vertices: tuple[tuple[float, float, float], ...],
+    extent: tuple[float, float],
+    material: SolidMaterial,
+) -> TriangleMesh3D:
+    """Hill mesh whose grid-cell sides are drawn as styled edges, with hidden diagonals.
+
+    The quad split matches ``generate_rolling_hill_geometry``, so the rendered
+    triangles equal the terrain-support triangles.
+    """
+    x_divisions = int(extent[0] / GRID_STEP)
+    y_divisions = int(extent[1] / GRID_STEP)
+    row_width = x_divisions + 1
+
+    def line_class(coordinate: float) -> str:
+        snapped = round(coordinate / GRID_STEP) * GRID_STEP
+        return "major" if snapped % MAJOR_GRID_STEP == 0 else "minor"
+
+    quads = []
+    quad_edge_classes = []
+    for row in range(y_divisions):
+        for column in range(x_divisions):
+            current = row * row_width + column
+            next_row = current + row_width
+            quads.append((current, current + 1, next_row + 1, next_row))
+            quad_edge_classes.append((
+                line_class(vertices[current][1]),
+                line_class(vertices[current + 1][0]),
+                line_class(vertices[next_row][1]),
+                line_class(vertices[current][0]),
+            ))
+    return TriangleMesh3D.from_quads(
+        vertices,
+        quads,
+        material,
+        quad_edge_classes=quad_edge_classes,
+        edge_styles={"major": HILL_GRID_MAJOR_EDGES, "minor": HILL_GRID_MINOR_EDGES, "diagonal": None},
+        cull_back_faces=False,
+    )
 
 
 def create_road_texture(context: dcg.Context) -> dcg.Texture | None:

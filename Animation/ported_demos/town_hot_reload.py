@@ -311,6 +311,7 @@ def build_ui(
     broad_phase_backend: BroadPhaseBackend | None = None,
     projection_backend: ProjectionBackend | None = None,
     reuse_camera_transforms: bool = True,
+    legacy_mesh_edges: bool = False,
 ) -> HotReloadTownController:
     selected_world = world if world_module is None else world_module
     prepared = build_world(context, selected_world)
@@ -332,6 +333,7 @@ def build_ui(
         ),
         reuse_camera_transforms=reuse_camera_transforms,
         projection_backend=projection_backend,
+        legacy_mesh_edges=legacy_mesh_edges,
     )
 
     with dcg.Window(

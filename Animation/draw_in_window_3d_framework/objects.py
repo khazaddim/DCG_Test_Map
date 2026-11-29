@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 import math
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 from .math3d import Vec3, cross, dot, normalized, subtract
 from .scene import (
@@ -55,11 +56,52 @@ def _oriented_away_from_opposite(
 
 @dataclass(frozen=True)
 class MeshEdgeStyle:
-    """Optional per-mesh edge styling for TriangleMesh3D accent lines."""
+    """Optional per-mesh edge styling for TriangleMesh3D accent lines.
+
+    With ``face_attached=True`` the edges are drawn straight after their owning
+    face instead of as standalone world lines, so they need no line occlusion.
+    """
 
     color: tuple[int, int, int] | tuple[int, int, int, int] | int = (24, 27, 25, 140)
     thickness: float = -1.0
     render_layer: LineRenderLayer = LineRenderLayer.WORLD
+    face_attached: bool = False
+
+
+# Placeholder for untagged edges of an edge-classed mesh; resolved per face to
+# the face material's outline, if it has one.
+_MATERIAL_OUTLINE = object()
+
+
+def _edge_key(first: int, second: int) -> tuple[int, int]:
+    return (first, second) if first < second else (second, first)
+
+
+@lru_cache(maxsize=256)
+def _outline_edge_style(color: object, thickness: float) -> MeshEdgeStyle:
+    return MeshEdgeStyle(color=color, thickness=thickness)  # type: ignore[arg-type]
+
+
+def _resolve_face_edges(
+    template: tuple[tuple[object, int, int, object], ...],
+    material: Material3D,
+    edge_classed: bool,
+) -> tuple[tuple[tuple[object, int, int, object], ...], Material3D]:
+    outline = getattr(material, "outline", None)
+    outline_style = None
+    if outline is not None and outline != 0:
+        outline_style = _outline_edge_style(outline, material.thickness)
+    face_edges = []
+    for key, slot_a, slot_b, style in template:
+        if style is _MATERIAL_OUTLINE:
+            if outline_style is None:
+                continue
+            style = outline_style
+        face_edges.append((key, slot_a, slot_b, style))
+    if edge_classed and outline_style is not None:
+        # Untagged edges now draw the outline once per shared edge, so the face itself must not.
+        material = replace(material, outline=None)  # type: ignore[type-var]
+    return tuple(face_edges), material
 
 
 @dataclass(frozen=True)
@@ -70,7 +112,13 @@ class MeshTriangle:
 
 @dataclass
 class TriangleMesh3D:
-    """Explicit triangle-authored surface for roofs, ramps, and custom planar geometry."""
+    """Explicit triangle-authored surface for roofs, ramps, and custom planar geometry.
+
+    ``edge_classes`` optionally tags each triangle edge (edge ``i`` runs from
+    vertex ``i`` to vertex ``(i + 1) % 3``) with a class name; ``edge_styles``
+    maps each class to a ``MeshEdgeStyle`` or ``None`` for no line. Classed
+    edges are drawn once per frame, attached to the visible face drawn last.
+    """
 
     vertices: tuple[Vec3, ...]
     triangles: tuple[tuple[int, int, int], ...]
@@ -79,16 +127,84 @@ class TriangleMesh3D:
     edges: MeshEdgeStyle | None = None
     cull_back_faces: bool = True
     visible: bool = True
+    edge_classes: tuple[tuple[str | None, str | None, str | None], ...] = ()
+    edge_styles: Mapping[str, MeshEdgeStyle | None] = field(default_factory=dict)
+    _face_edge_cache: tuple[object, tuple[tuple[tuple[object, int, int, object], ...], ...]] | None = field(
+        default=None, init=False, repr=False, compare=False,
+    )
 
     def __post_init__(self) -> None:
         self.vertices = tuple(self.vertices)
         self.triangles = tuple(tuple(triangle) for triangle in self.triangles)  # type: ignore[assignment]
+        self.edge_classes = tuple(tuple(classes) for classes in self.edge_classes)  # type: ignore[assignment]
+        self.edge_styles = dict(self.edge_styles)
         if self.source_ids and len(self.source_ids) != len(self.triangles):
             raise ValueError("source_ids must contain one id per triangle")
         self._validate_indices()
+        self._validate_edge_classes()
+
+    @classmethod
+    def from_quads(
+        cls,
+        vertices: Sequence[Vec3],
+        quads: Sequence[tuple[int, int, int, int]],
+        material: Material3D | ScalarFieldMaterial,
+        *,
+        quad_edge_classes: Sequence[tuple[str | None, str | None, str | None, str | None]] = (),
+        edge_styles: Mapping[str, MeshEdgeStyle | None] | None = None,
+        diagonal_class: str = "diagonal",
+        quad_source_ids: Sequence[int] = (),
+        cull_back_faces: bool = True,
+        visible: bool = True,
+    ) -> "TriangleMesh3D":
+        """Split quads ``(a, b, c, d)`` into ``(a, b, c)`` and ``(a, c, d)``.
+
+        ``quad_edge_classes`` gives one class per side (a-b, b-c, c-d, d-a). The
+        added a-c edge gets ``diagonal_class``, which draws nothing unless
+        ``edge_styles`` maps it to a style.
+        """
+        quads = tuple(tuple(quad) for quad in quads)
+        if quad_edge_classes and len(quad_edge_classes) != len(quads):
+            raise ValueError("quad_edge_classes must contain one entry per quad")
+        if quad_source_ids and len(quad_source_ids) != len(quads):
+            raise ValueError("quad_source_ids must contain one id per quad")
+        styles = dict(edge_styles or {})
+        styles.setdefault(diagonal_class, None)
+        triangles: list[tuple[int, int, int]] = []
+        classes: list[tuple[str | None, str | None, str | None]] = []
+        source_ids: list[int] = []
+        for quad_index, quad in enumerate(quads):
+            if len(quad) != 4:
+                raise ValueError("quads must contain exactly four vertex indices")
+            a, b, c, d = quad
+            sides = tuple(quad_edge_classes[quad_index]) if quad_edge_classes else (None,) * 4
+            if len(sides) != 4:
+                raise ValueError(f"quad_edge_classes[{quad_index}] must contain four classes")
+            triangles.extend(((a, b, c), (a, c, d)))
+            classes.extend(((sides[0], sides[1], diagonal_class), (diagonal_class, sides[2], sides[3])))
+            source_id = quad_source_ids[quad_index] if quad_source_ids else quad_index
+            source_ids.extend((source_id, source_id))
+        return cls(
+            vertices=tuple(vertices),
+            triangles=tuple(triangles),
+            material=material,
+            source_ids=tuple(source_ids),
+            cull_back_faces=cull_back_faces,
+            visible=visible,
+            edge_classes=tuple(classes),
+            edge_styles=styles,
+        )
 
     def collect(self, frame: FrameContext) -> Iterable[WorldRenderPacket]:
         del frame
+        if self._uses_face_edges():
+            templates = self._face_edge_templates()
+            for triangle_index, triangle in enumerate(self.triangles):
+                source_id = self.source_ids[triangle_index] if self.source_ids else triangle_index
+                yield from self._collect_triangle(
+                    MeshTriangle(triangle, source_id), templates[triangle_index],
+                )
+            return
         emitted_edges: set[tuple[int, int]] = set()
         for triangle_index, triangle in enumerate(self.triangles):
             source_id = self.source_ids[triangle_index] if self.source_ids else triangle_index
@@ -110,12 +226,79 @@ class TriangleMesh3D:
                 if source_ids and len(source_ids) != len(self.triangles):
                     raise ValueError("source_ids must contain one id per triangle")
                 self.source_ids = source_ids
+            elif name == "edge_classes":
+                self.edge_classes = tuple(tuple(classes) for classes in value)  # type: ignore[assignment, union-attr]
+            elif name == "edge_styles":
+                self.edge_styles = dict(value)  # type: ignore[call-overload]
             elif name in {"material", "edges", "cull_back_faces", "visible"}:
                 setattr(self, name, value)
             else:
                 raise AttributeError(f"TriangleMesh3D has no field {name!r}")
+        self._face_edge_cache = None
+        self._validate_edge_classes()
 
-    def _collect_triangle(self, triangle: MeshTriangle) -> Iterable[WorldRenderPacket]:
+    def _uses_face_edges(self) -> bool:
+        return bool(self.edge_classes) or (self.edges is not None and self.edges.face_attached)
+
+    def _validate_edge_classes(self) -> None:
+        if not self.edge_classes:
+            return
+        if self.edges is not None:
+            raise ValueError("edge_classes cannot be combined with edges=; style edges through edge_styles")
+        if len(self.edge_classes) != len(self.triangles):
+            raise ValueError(
+                f"edge_classes must contain one triple per triangle "
+                f"({len(self.triangles)}), got {len(self.edge_classes)}"
+            )
+        resolved: dict[tuple[int, int], str] = {}
+        for triangle_index, (triangle, classes) in enumerate(zip(self.triangles, self.edge_classes)):
+            if len(classes) != 3:
+                raise ValueError(f"edge_classes[{triangle_index}] must contain three classes")
+            for edge_index, name in enumerate(classes):
+                if name is None:
+                    continue
+                if name not in self.edge_styles:
+                    raise ValueError(f"unknown edge class {name!r} on triangle {triangle_index}")
+                key = _edge_key(triangle[edge_index], triangle[(edge_index + 1) % 3])
+                previous = resolved.setdefault(key, name)
+                if previous != name:
+                    raise ValueError(
+                        f"edge {key} is tagged with conflicting classes {previous!r} and {name!r}"
+                    )
+
+    def _face_edge_templates(self) -> tuple[tuple[tuple[object, int, int, object], ...], ...]:
+        cache_key = (id(self.triangles), id(self.edge_classes), id(self.edge_styles), self.edges)
+        if self._face_edge_cache is not None and self._face_edge_cache[0] == cache_key:
+            return self._face_edge_cache[1]
+        mesh_id = id(self)
+        resolved: dict[tuple[int, int], str] = {}
+        for triangle, classes in zip(self.triangles, self.edge_classes):
+            for edge_index, name in enumerate(classes):
+                if name is not None:
+                    resolved[_edge_key(triangle[edge_index], triangle[(edge_index + 1) % 3])] = name
+        templates = []
+        for triangle in self.triangles:
+            face_edges = []
+            for slot in range(3):
+                key = _edge_key(triangle[slot], triangle[(slot + 1) % 3])
+                if not self.edge_classes:
+                    style: object = self.edges
+                elif key in resolved:
+                    style = self.edge_styles[resolved[key]]
+                    if style is None:
+                        continue
+                else:
+                    style = _MATERIAL_OUTLINE
+                face_edges.append(((mesh_id, *key), slot, (slot + 1) % 3, style))
+            templates.append(tuple(face_edges))
+        self._face_edge_cache = (cache_key, tuple(templates))
+        return self._face_edge_cache[1]
+
+    def _collect_triangle(
+        self,
+        triangle: MeshTriangle,
+        face_edge_template: tuple[tuple[object, int, int, object], ...] | None = None,
+    ) -> Iterable[WorldRenderPacket]:
         if len(set(triangle.indices)) != 3:
             return
         points = tuple(self.vertices[index] for index in triangle.indices)
@@ -125,6 +308,9 @@ class TriangleMesh3D:
         material = self._triangle_material(triangle)
         if material is None:
             return
+        face_edges: tuple[tuple[object, int, int, object], ...] = ()
+        if face_edge_template:
+            face_edges, material = _resolve_face_edges(face_edge_template, material, bool(self.edge_classes))
         yield WorldRenderPacket(
             kind="polygon",
             points=points,
@@ -132,6 +318,7 @@ class TriangleMesh3D:
             normal=normal,
             cull_back_face=self.cull_back_faces and not _material_is_translucent(material),
             source_id=triangle.source_id,
+            face_edges=face_edges,
         )
         if _material_is_translucent(material):
             yield WorldRenderPacket(
@@ -141,6 +328,9 @@ class TriangleMesh3D:
                 normal=(-normal[0], -normal[1], -normal[2]),
                 cull_back_face=False,
                 source_id=triangle.source_id,
+                face_edges=tuple(
+                    (key, 2 - slot_a, 2 - slot_b, style) for key, slot_a, slot_b, style in face_edges
+                ),
             )
     def _collect_new_edges(
         self,
