@@ -38,12 +38,25 @@ default.
 
 ### In-process Julia through juliacall
 
-Use `juliacall` (PythonCall.jl) in a separate `.venv-julia` (Python 3.11,
-`dearcygui==0.1.8`, `juliacall`). A pinned project at `julia/DcgRenderPipeline`
-(`Project.toml` + `Manifest.toml`) contains a single `render_frame!`
-entry point. The adapter sets `PYTHON_JULIACALL_THREADS` and
-`PYTHON_JULIACALL_PROJECT` before importing `juliacall`, because Julia's
-thread count is fixed at startup.
+Use `juliacall` (PythonCall.jl) in a separate `.venv-julia` (Python 3.14,
+`dearcygui==0.1.8`, NumPy, and `juliacall`). Windows wheels for these packages
+and a Python/Julia NumPy round trip have been verified with this interpreter.
+A pinned project at `julia/DcgRenderPipeline` (`Project.toml` + `Manifest.toml`)
+contains a single `render_frame!` entry point. The adapter sets
+`PYTHON_JULIACALL_THREADS` and `PYTHON_JULIACALL_PROJECT` before importing
+`juliacall`, because Julia's thread count is fixed at startup. For
+multithreaded JuliaCall, set `PYTHON_JULIACALL_HANDLE_SIGNALS=yes` before
+importing it; this avoids JuliaCall's signal-handler warning, but changes
+Python signal handling (including Ctrl-C behavior).
+
+The installed Julia 1.13.4 passed NumPy round-trip smoke tests with 1 and 8
+threads, including work observed on all 8 Julia threads. However, juliacall
+0.9.37 reports a supported Julia range of 1.10.3–1.11, so 1.13.4 is outside its
+declared compatibility range. Treat the smoke test as evidence that the bridge
+works for this workload, not as proof of general compatibility. Before
+performance comparisons, use a Julia version in juliacall's supported range or
+explicitly validate and report the unsupported version. Record the Julia
+version and compatibility warning with benchmark results.
 
 Alternatives: a subprocess/socket server would add serialization each
 frame. PyJulia is unmaintained. Separate environments avoid LLVM/runtime
@@ -131,9 +144,17 @@ the reports.
   the profile justifies it.
 - **Line occlusion and ordering memory**: Use counted, two-pass output instead of
   fixed caps. Do not truncate output.
-- **Toolchain availability**: Julia is not installed, and winget is blocked by
-  Group Policy. Document the juliaup/portable install. Tests skip when Julia is
-  missing.
+- **Toolchain availability**: Julia 1.13.4 and the Python 3.14 Julia venv are
+  installed and smoke-tested on the current machine. Document juliaup/portable
+  setup for other machines. Tests skip when Julia is missing.
+- **JuliaCall compatibility**: The installed Julia 1.13.4 is outside
+  juliacall 0.9.37's declared 1.10.3–1.11 range. The bridge smoke test passes,
+  but renderer parity and benchmark evidence must record this limitation or be
+  collected with a supported Julia version.
+- **JuliaCall signal handling**: JuliaCall warns that multithreading is
+  experimental and recommends `PYTHON_JULIACALL_HANDLE_SIGNALS=yes` to avoid
+  signal-handler crashes; enabling it means Python Ctrl-C will not raise
+  `KeyboardInterrupt`. Make this startup behavior explicit and test it.
 - **GIL and threads**: Julia worker threads must not call Python. Only the
   calling thread touches Python objects.
 

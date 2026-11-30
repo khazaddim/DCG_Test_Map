@@ -2,8 +2,9 @@
 
 ## 1. Environment
 
-- [ ] 1.1 Install Julia (current stable 1.x) through the official juliaup or portable installer, because winget is blocked by Group Policy; verify `julia --version`.
-- [ ] 1.2 Create `.venv-julia` (Python 3.11) with `dearcygui==0.1.8`, `numpy`, and `juliacall`; scaffold `julia/DcgRenderPipeline` with a pinned `Project.toml`/`Manifest.toml`; verify a Python→Julia round trip that passes a NumPy array and multithreaded Julia (`Threads.nthreads()` equals the requested count).
+- [x] 1.1 Install Julia and verify its version. Julia 1.13.4 is installed; note that it is outside juliacall 0.9.37's declared Julia 1.10.3–1.11 compatibility range.
+- [x] 1.2 Create `.venv-julia` with Python 3.14, `dearcygui==0.1.8`, NumPy, and `juliacall`; verify Python/Julia NumPy array round trips with 1 and 8 Julia threads. The 8-thread smoke test observed work on all 8 threads.
+- [ ] 1.3 Scaffold `julia/DcgRenderPipeline` with a pinned `Project.toml`/`Manifest.toml`; repeat the bridge and thread-count checks using that pinned project, and run them with a Julia version in juliacall's declared compatibility range.
 
 ## 2. Packing boundary and adapter
 

@@ -4,6 +4,8 @@
 
 Profiling launchers SHALL provide `--julia-pipeline` and `--julia-threads N` startup options. Without these options, launchers SHALL behave as before. `--julia-threads` SHALL require `--julia-pipeline` and a positive integer. Combining either Julia option with any `--taichi-*` option SHALL be a startup error.
 
+When Julia is selected, startup SHALL report the detected Julia version and warn if it is outside the installed juliacall version's declared compatibility range. Multithreaded startup SHALL configure JuliaCall's signal handling before importing juliacall and SHALL make the resulting Python signal-handling tradeoff clear.
+
 #### Scenario: Default launch unchanged
 - **WHEN** a launcher starts without Julia options
 - **THEN** the renderer uses the existing Python or Taichi path and does not import `juliacall`
@@ -15,6 +17,14 @@ Profiling launchers SHALL provide `--julia-pipeline` and `--julia-threads N` sta
 #### Scenario: Julia unavailable
 - **WHEN** `--julia-pipeline` is given but Julia or `juliacall` cannot be loaded
 - **THEN** startup fails with setup instructions instead of silently using Python
+
+#### Scenario: Julia version outside juliacall compatibility range
+- **WHEN** `--julia-pipeline` is given and the installed Julia version is outside juliacall's declared compatibility range
+- **THEN** startup reports the detected version and compatibility warning, and benchmark output records the version
+
+#### Scenario: Multithreaded JuliaCall signal handling
+- **WHEN** the Julia backend starts with more than one thread
+- **THEN** JuliaCall signal handling is configured before import and the Python Ctrl-C tradeoff is documented
 
 ### Requirement: Single-crossing numeric pipeline
 

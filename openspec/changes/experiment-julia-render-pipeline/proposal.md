@@ -40,10 +40,13 @@ stages beats selective Taichi acceleration.
   first-call compilation, and packing/unpacking time. A headless benchmark
   compares Python, Taichi 1/8 threads, and Julia 1/8 threads on the same worlds
   and cameras, with parity checks.
-- **Environment.** A separate `.venv-julia` and a pinned Julia project
-  environment. Julia is not installed on this machine and winget is blocked by
-  Group Policy, so setup uses the official juliaup/portable installer. The
-  setup steps are documented.
+- **Environment.** Use a separate `.venv-julia` with Python 3.14 and a pinned
+  Julia project environment. The current machine has Julia 1.13.4 installed;
+  its Python 3.14 venv with DearCyGui 0.1.8, NumPy, and juliacall 0.9.37 passes
+  1-thread and 8-thread Python/Julia array round trips. juliacall 0.9.37
+  declares Julia 1.10.3–1.11 support, so 1.13.4 is outside that range. Use a
+  supported Julia version for benchmark evidence, or explicitly validate and
+  report the compatibility limitation. Document setup for other machines.
 
 ## Capabilities
 
