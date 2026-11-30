@@ -14,11 +14,16 @@ from Animation.draw_in_window_3d_framework import (
     ImageMaterial,
     Line3D,
     LineRenderLayer,
+    MeshEdgeStyle,
+    MeshTerrainSurface,
     OutOfBoundsPolicy,
     Scene3D,
     SolidMaterial,
     TerrainMode,
+    TraversalRole,
     TraversalSettings,
+    TriangleMesh3D,
+    Vec3,
 )
 
 
@@ -39,6 +44,8 @@ FLOOR_GRID_ENABLED = True
 PILLARS_ENABLED = True
 THRONE_ENABLED = True
 WINDOWS_ENABLED = True
+ELEVATED_AREAS_ENABLED = True
+DIVIDER_ENABLED = True
 BACK_WALL_ENABLED = True
 LEFT_WALL_ENABLED = True
 RIGHT_WALL_ENABLED = False
@@ -66,11 +73,26 @@ PILLAR_CENTERS = tuple((x, y) for x in (24.0, 96.0) for y in (42.0, 74.0, 106.0,
 PILLAR_BASE_WIDTH = 14.0
 PILLAR_SHAFT_WIDTH = 10.0
 WINDOW_CENTERS = (32.0, 88.0)
+SIDE_WINDOW_CENTERS = (26.0, 58.0, 90.0, 122.0, 154.0)
 WINDOW_TEXTURE_SIZE = (128, 512)
 DAIS_CENTER = (60.0, 158.0)
 DAIS_SIZE = (24.0, 14.0)
 STEP_CENTER = (60.0, 148.8)
 STEP_SIZE = (20.0, 4.0)
+GALLERY_HEIGHT = 8.0
+STAIR_STEPS = 6
+# Name, x range, stair start/end, and gallery end.
+WALKWAYS = (
+    ("left gallery", 6.0, 16.0, 16.0, 40.0, 100.0),
+    ("right gallery", 104.0, 114.0, 16.0, 40.0, 100.0),
+    ("left throne stairs", 36.0, 48.0, 124.0, 148.0, 148.0),
+    ("right throne stairs", 72.0, 84.0, 124.0, 148.0, 148.0),
+)
+THRONE_TERRACE_BOUNDS = (36.0, 148.0, 84.0, 172.0)
+DIVIDER_SPECS = (
+    ("left divider", (27.0, 116.0, PART_GAP), (42.0, 2.0, 10.0)),
+    ("right divider", (93.0, 116.0, PART_GAP), (42.0, 2.0, 10.0)),
+)
 
 
 def effective_world_flags() -> dict[str, bool]:
@@ -79,7 +101,9 @@ def effective_world_flags() -> dict[str, bool]:
         "FLOOR_GRID_ENABLED": ROOM_ENABLED and FLOOR_GRID_ENABLED,
         "PILLARS_ENABLED": ROOM_ENABLED and PILLARS_ENABLED,
         "THRONE_ENABLED": ROOM_ENABLED and THRONE_ENABLED,
-        "WINDOWS_ENABLED": ROOM_ENABLED and BACK_WALL_ENABLED and WINDOWS_ENABLED,
+        "ELEVATED_AREAS_ENABLED": ROOM_ENABLED and ELEVATED_AREAS_ENABLED,
+        "DIVIDER_ENABLED": ROOM_ENABLED and DIVIDER_ENABLED,
+        "WINDOWS_ENABLED": ROOM_ENABLED and WINDOWS_ENABLED and (BACK_WALL_ENABLED or LEFT_WALL_ENABLED),
         **{flag: ROOM_ENABLED and globals()[flag] for _, flag, _, _ in WALL_SPECS},
     }
 
@@ -89,10 +113,7 @@ def enabled_wall_specs() -> tuple[tuple[str, tuple[float, float], tuple[float, f
     return tuple((name, center, size) for name, flag, center, size in WALL_SPECS if flags[flag])
 
 
-def create_road_texture(context: dcg.Context) -> dcg.Texture | None:
-    """Create the night-window artwork through the host's reloadable resource hook."""
-    if not effective_world_flags()["WINDOWS_ENABLED"]:
-        return None
+def window_texture_pixels(include_moon: bool) -> bytearray:
     width, height = WINDOW_TEXTURE_SIZE
     pixels = bytearray(width * height * 4)
     stars = ((37, 130), (80, 107), (48, 180), (100, 190), (27, 235),
@@ -114,7 +135,7 @@ def create_road_texture(context: dcg.Context) -> dcg.Texture | None:
                     color = (24, 29, 46)
                 moon = (x - 81) ** 2 + (y - 157) ** 2 < 16 ** 2
                 moon_cutout = (x - 88) ** 2 + (y - 151) ** 2 < 15 ** 2
-                if moon and not moon_cutout:
+                if include_moon and moon and not moon_cutout:
                     color = (232, 224, 191)
                 if any((x - sx) ** 2 + (y - sy) ** 2 <= 2 for sx, sy in stars):
                     color = (224, 219, 198)
@@ -124,8 +145,25 @@ def create_road_texture(context: dcg.Context) -> dcg.Texture | None:
                     color = (203, 169, 112)
             offset = (y * width + x) * 4
             pixels[offset:offset + 4] = bytes((*color, 255))
+    return pixels
+
+
+def create_road_texture(context: dcg.Context) -> dcg.Texture | None:
+    """Create a moon/moonless window atlas through the host's resource hook."""
+    if not effective_world_flags()["WINDOWS_ENABLED"]:
+        return None
+    width, height = WINDOW_TEXTURE_SIZE
+    moon_pixels = window_texture_pixels(include_moon=True)
+    night_pixels = window_texture_pixels(include_moon=False)
+    pixels = bytearray(width * 2 * height * 4)
+    row_bytes = width * 4
+    for y in range(height):
+        source = y * row_bytes
+        target = source * 2
+        pixels[target:target + row_bytes] = moon_pixels[source:source + row_bytes]
+        pixels[target + row_bytes:target + row_bytes * 2] = night_pixels[source:source + row_bytes]
     texture = dcg.Texture(context)
-    texture.set_value(memoryview(pixels).cast("B", shape=(height, width, 4)))
+    texture.set_value(memoryview(pixels).cast("B", shape=(height, width * 2, 4)))
     return texture
 
 
@@ -163,38 +201,136 @@ def add_floor(scene: Scene3D) -> None:
             add_floor_line(scene, (0.0, y), (WORLD_W, y), FLOOR_GRID_COLOR)
 
 
+def build_elevated_meshes() -> tuple[TriangleMesh3D, ...]:
+    if not effective_world_flags()["ELEVATED_AREAS_ENABLED"]:
+        return ()
+    meshes = []
+    for _name, x0, x1, y0, stair_end, gallery_end in WALKWAYS:
+        quads: list[tuple[Vec3, Vec3, Vec3, Vec3]] = []
+        run = (stair_end - y0) / STAIR_STEPS
+        for index in range(STAIR_STEPS):
+            start, end = y0 + index * run, y0 + (index + 1) * run
+            previous_z = GALLERY_HEIGHT * index / STAIR_STEPS
+            z = GALLERY_HEIGHT * (index + 1) / STAIR_STEPS
+            quads.extend((
+                ((x0, start, z), (x1, start, z), (x1, end, z), (x0, end, z)),
+                ((x0, start, previous_z), (x1, start, previous_z), (x1, start, z), (x0, start, z)),
+                ((x0, start, 0.0), (x0, end, 0.0), (x0, end, z), (x0, start, z)),
+                ((x1, end, 0.0), (x1, start, 0.0), (x1, start, z), (x1, end, z)),
+            ))
+        if gallery_end > stair_end:
+            z = GALLERY_HEIGHT
+            quads.extend((
+                ((x0, stair_end, z), (x1, stair_end, z), (x1, gallery_end, z), (x0, gallery_end, z)),
+                ((x0, stair_end, 0.0), (x0, gallery_end, 0.0), (x0, gallery_end, z), (x0, stair_end, z)),
+                ((x1, gallery_end, 0.0), (x1, stair_end, 0.0), (x1, stair_end, z), (x1, gallery_end, z)),
+                ((x0, gallery_end, 0.0), (x1, gallery_end, 0.0), (x1, gallery_end, z), (x0, gallery_end, z)),
+            ))
+        meshes.append(_elevated_mesh(quads))
+    x0, y0, x1, y1 = THRONE_TERRACE_BOUNDS
+    z = GALLERY_HEIGHT
+    meshes.append(_elevated_mesh([
+        ((x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)),
+        ((x0, y0, 0.0), (x0, y1, 0.0), (x0, y1, z), (x0, y0, z)),
+        ((x1, y1, 0.0), (x1, y0, 0.0), (x1, y0, z), (x1, y1, z)),
+        ((x0, y1, 0.0), (x1, y1, 0.0), (x1, y1, z), (x0, y1, z)),
+        ((48.0, y0, 0.0), (72.0, y0, 0.0), (72.0, y0, z), (48.0, y0, z)),
+    ]))
+    return tuple(meshes)
+
+
+def _elevated_mesh(quads: list[tuple[Vec3, Vec3, Vec3, Vec3]]) -> TriangleMesh3D:
+    vertices = tuple(point for quad in quads for point in quad)
+    indices = tuple((index, index + 1, index + 2, index + 3) for index in range(0, len(vertices), 4))
+    return TriangleMesh3D.from_quads(
+        vertices, indices, DAIS_MATERIAL, cull_back_faces=False,
+        quad_edge_classes=tuple(("rim",) * 4 for _quad in quads),
+        edge_styles={"rim": MeshEdgeStyle(color=INLAY_COLOR, thickness=-1.0)},
+    )
+
+
+def elevated_barrier_specs() -> tuple[tuple[str, Vec3, Vec3], ...]:
+    if not effective_world_flags()["ELEVATED_AREAS_ENABLED"]:
+        return ()
+    specs = []
+    for name, x0, x1, y0, stair_end, gallery_end in WALKWAYS:
+        run = (stair_end - y0) / STAIR_STEPS
+        intervals = [
+            (y0 + index * run, y0 + (index + 1) * run, GALLERY_HEIGHT * (index + 1) / STAIR_STEPS)
+            for index in range(STAIR_STEPS)
+        ]
+        if gallery_end > stair_end:
+            intervals.append((stair_end, gallery_end, GALLERY_HEIGHT))
+        for index, (start, end, z) in enumerate(intervals):
+            for side, x in (("left", x0 - 0.5), ("right", x1 + 0.5)):
+                specs.append((
+                    f"{name} {side} rail {index}", (x, (start + end) * 0.5, z + PART_GAP),
+                    (0.4, end - start - 2 * PART_GAP, 2.0),
+                ))
+        if gallery_end > stair_end:
+            specs.append((f"{name} end rail", ((x0 + x1) * 0.5, gallery_end + 0.5, GALLERY_HEIGHT + PART_GAP),
+                          (x1 - x0, 0.4, 2.0)))
+    specs.extend((
+        ("terrace left rail", (35.5, 160.0, GALLERY_HEIGHT + PART_GAP), (0.4, 23.6, 2.0)),
+        ("terrace right rail", (84.5, 160.0, GALLERY_HEIGHT + PART_GAP), (0.4, 23.6, 2.0)),
+        ("terrace back rail", (60.0, 172.5, GALLERY_HEIGHT + PART_GAP), (48.0, 0.4, 2.0)),
+        ("terrace front rail", (60.0, 147.5, GALLERY_HEIGHT + PART_GAP), (22.0, 0.4, 2.0)),
+    ))
+    return tuple(specs)
+
+
 def build_scene(road_texture: dcg.Texture | None = None) -> tuple[Scene3D, Box3D]:
     scene = Scene3D(background=SKY_COLOR)
     add_floor(scene)
     flags = effective_world_flags()
+    for mesh in build_elevated_meshes():
+        scene.add(mesh)
+    for _name, center, size in elevated_barrier_specs():
+        scene.add(Box3D(center=center, size=size, material=TRIM_MATERIAL))
+    if flags["DIVIDER_ENABLED"]:
+        for _name, center, size in DIVIDER_SPECS:
+            scene.add(Box3D(center=center, size=size, material=WALL_MATERIAL))
     for _name, (x, y), (width, depth) in enabled_wall_specs():
         scene.add(Box3D(center=(x, y, PART_GAP), size=(width, depth, WALL_HEIGHT), material=WALL_MATERIAL))
     if flags["WINDOWS_ENABLED"]:
-        window_material = (
+        moon_material = (
             ImageMaterial(
                 texture=road_texture, tessellation=6,
-                uv_coordinates=((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)),
+                uv_coordinates=((0.0, 1.0), (0.5, 1.0), (0.5, 0.0), (0.0, 0.0)),
                 fill=WALL_MATERIAL.fill, outline=None, thickness=-1.0, shaded=False,
             )
             if road_texture is not None else WALL_MATERIAL
         )
-        for x in WINDOW_CENTERS:
-            scene.add(Box3D(
-                center=(x, 175.7, 8.0), size=(13.0, 0.2, 48.0), material=WALL_MATERIAL,
-                face_materials=(None, None, window_material, None, None, None),
-            ))
+        night_material = (
+            replace(moon_material, uv_coordinates=((0.5, 1.0), (1.0, 1.0), (1.0, 0.0), (0.5, 0.0)))
+            if isinstance(moon_material, ImageMaterial) else WALL_MATERIAL
+        )
+        if flags["BACK_WALL_ENABLED"]:
+            for index, x in enumerate(WINDOW_CENTERS):
+                scene.add(Box3D(
+                    center=(x, 175.7, 8.0), size=(13.0, 0.2, 48.0), material=WALL_MATERIAL,
+                    face_materials=(None, None, moon_material if index == 0 else night_material, None, None, None),
+                ))
+        if flags["LEFT_WALL_ENABLED"]:
+            for y in SIDE_WINDOW_CENTERS:
+                scene.add(Box3D(
+                    center=(4.3, y, 8.0), size=(0.2, 13.0, 48.0), material=WALL_MATERIAL,
+                    face_materials=(None, None, None, night_material, None, None),
+                ))
     if flags["PILLARS_ENABLED"]:
         for x, y in PILLAR_CENTERS:
             scene.add(Box3D(center=(x, y, PART_GAP), size=(PILLAR_BASE_WIDTH, PILLAR_BASE_WIDTH, 2.0), material=TRIM_MATERIAL))
             scene.add(Box3D(center=(x, y, 2.4), size=(PILLAR_SHAFT_WIDTH, PILLAR_SHAFT_WIDTH, PILLAR_HEIGHT), material=PILLAR_MATERIAL))
             scene.add(Box3D(center=(x, y, 57.6), size=(PILLAR_BASE_WIDTH, PILLAR_BASE_WIDTH, 2.0), material=TRIM_MATERIAL))
     if flags["THRONE_ENABLED"]:
-        scene.add(Box3D(center=(*STEP_CENTER, PART_GAP), size=(*STEP_SIZE, 1.5), material=DAIS_MATERIAL))
-        scene.add(Box3D(center=(*DAIS_CENTER, PART_GAP), size=(*DAIS_SIZE, 3.0), material=DAIS_MATERIAL))
-        scene.add(Box3D(center=(60.0, 159.0, 3.4), size=(8.0, 7.0, 3.0), material=THRONE_MATERIAL))
-        scene.add(Box3D(center=(60.0, 162.0, 6.6), size=(8.0, 1.0, 12.0), material=THRONE_MATERIAL))
+        base = GALLERY_HEIGHT if flags["ELEVATED_AREAS_ENABLED"] else 0.0
+        if not flags["ELEVATED_AREAS_ENABLED"]:
+            scene.add(Box3D(center=(*STEP_CENTER, PART_GAP), size=(*STEP_SIZE, 1.5), material=DAIS_MATERIAL))
+        scene.add(Box3D(center=(*DAIS_CENTER, base + PART_GAP), size=(*DAIS_SIZE, 3.0), material=DAIS_MATERIAL))
+        scene.add(Box3D(center=(60.0, 159.0, base + 3.4), size=(8.0, 7.0, 3.0), material=THRONE_MATERIAL))
+        scene.add(Box3D(center=(60.0, 162.0, base + 6.6), size=(8.0, 1.0, 12.0), material=THRONE_MATERIAL))
         for x in (55.4, 64.6):
-            scene.add(Box3D(center=(x, 159.0, 3.4), size=(0.8, 7.0, 6.0), material=TRIM_MATERIAL))
+            scene.add(Box3D(center=(x, 159.0, base + 3.4), size=(0.8, 7.0, 6.0), material=TRIM_MATERIAL))
     avatar = Box3D(
         center=(*AVATAR_START_XY, 0.0), size=(AVATAR_SIZE, AVATAR_SIZE, AVATAR_HEIGHT),
         material=AVATAR_MATERIAL,
@@ -206,6 +342,16 @@ def build_scene(road_texture: dcg.Texture | None = None) -> tuple[Scene3D, Box3D
 def build_collision_world() -> CollisionWorld:
     collisions = CollisionWorld(gap=COLLISION_GAP)
     flags = effective_world_flags()
+    if flags["ELEVATED_AREAS_ENABLED"]:
+        collisions.add(
+            "room terrain", AabbFootprint(0.0, 0.0, WORLD_W, WORLD_H),
+            role=TraversalRole.TRAVERSABLE, terrain=build_terrain_surface(),
+        )
+    for name, (x, y, _z), (width, depth, _height) in elevated_barrier_specs():
+        collisions.add(name, AabbFootprint.from_center(x, y, width, depth))
+    if flags["DIVIDER_ENABLED"]:
+        for name, (x, y, _z), (width, depth, _height) in DIVIDER_SPECS:
+            collisions.add(name, AabbFootprint.from_center(x, y, width, depth))
     for name, center, size in enabled_wall_specs():
         collisions.add(name, AabbFootprint.from_center(*center, *size))
     if flags["PILLARS_ENABLED"]:
@@ -213,16 +359,26 @@ def build_collision_world() -> CollisionWorld:
             collisions.add(f"pillar {index}", AabbFootprint.from_center(*center, PILLAR_BASE_WIDTH, PILLAR_BASE_WIDTH))
     if flags["THRONE_ENABLED"]:
         collisions.add("throne dais", AabbFootprint.from_center(*DAIS_CENTER, *DAIS_SIZE))
-        collisions.add("dais step", AabbFootprint.from_center(*STEP_CENTER, *STEP_SIZE))
+        if not flags["ELEVATED_AREAS_ENABLED"]:
+            collisions.add("dais step", AabbFootprint.from_center(*STEP_CENTER, *STEP_SIZE))
     return collisions
 
 
-def build_terrain_surface() -> None:
-    return None
+def build_terrain_surface() -> MeshTerrainSurface | None:
+    if not effective_world_flags()["ELEVATED_AREAS_ENABLED"]:
+        return None
+    vertices: list[Vec3] = [(0.0, 0.0, 0.0), (WORLD_W, 0.0, 0.0), (WORLD_W, WORLD_H, 0.0), (0.0, WORLD_H, 0.0)]
+    triangles = [(0, 1, 2), (0, 2, 3)]
+    for mesh in build_elevated_meshes():
+        offset = len(vertices)
+        vertices.extend(mesh.vertices)
+        triangles.extend(tuple(index + offset for index in triangle) for triangle in mesh.triangles)
+    return MeshTerrainSurface(tuple(vertices), tuple(triangles))
 
 
 def build_traversal_settings() -> TraversalSettings:
     return TraversalSettings(
-        mode=TerrainMode.FLAT, fallback_ground_z=0.0,
+        mode=TerrainMode.FOLLOW_SURFACE if effective_world_flags()["ELEVATED_AREAS_ENABLED"] else TerrainMode.FLAT,
+        fallback_ground_z=0.0,
         out_of_bounds_policy=OutOfBoundsPolicy.USE_FALLBACK_GROUND,
     )

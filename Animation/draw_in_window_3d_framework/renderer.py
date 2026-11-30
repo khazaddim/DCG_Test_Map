@@ -85,6 +85,37 @@ def _bilinear_quad(
     )
 
 
+def _clip_image_cell_near(
+    camera_points: Sequence[tuple[float, ...]],
+    uv_points: Sequence[tuple[float, ...]],
+    near_plane: float,
+) -> list[tuple[Vec3, Vec2]]:
+    vertices = [
+        ((point[0], point[1], point[2]), (uv[0], uv[1]))
+        for point, uv in zip(camera_points, uv_points)
+    ]
+    if all(point[2] >= near_plane for point, _uv in vertices):
+        return vertices
+    output: list[tuple[Vec3, Vec2]] = []
+    previous, previous_uv = vertices[-1]
+    for current, current_uv in vertices:
+        if (current[2] >= near_plane) != (previous[2] >= near_plane):
+            amount = (near_plane - previous[2]) / (current[2] - previous[2])
+            intersection = (
+                previous[0] + amount * (current[0] - previous[0]),
+                previous[1] + amount * (current[1] - previous[1]),
+                near_plane,
+            )
+            if not output or output[-1][0] != intersection:
+                output.append((intersection, _screen_lerp(previous_uv, current_uv, amount)))
+        if current[2] >= near_plane and (not output or output[-1][0] != current):
+            output.append((current, current_uv))
+        previous, previous_uv = current, current_uv
+    if len(output) > 1 and output[0][0] == output[-1][0]:
+        output.pop()
+    return output
+
+
 def _point_on_segment(point: tuple[float, float], start: tuple[float, float], end: tuple[float, float], epsilon: float) -> bool:
     cross = (point[0] - start[0]) * (end[1] - start[1]) - (point[1] - start[1]) * (end[0] - start[0])
     if abs(cross) > epsilon:
@@ -606,6 +637,10 @@ class CpuRenderer3D:
                     frame.camera.camera_to_screen(point, frame.viewport)
                     for point in raw_camera_points
                 )
+            elif image_material is not None and len(raw_camera_points) == 4:
+                points = projected.points
+                average_depth = projected.average_depth
+                material = image_material
             else:
                 points = projected.points
                 average_depth = projected.average_depth
@@ -639,7 +674,9 @@ class CpuRenderer3D:
                 line_render_layer=packet.line_render_layer,
                 line_occluder=self._resolve_line_occluder(packet, material),
                 image_points=image_points,
-                image_clip_to_viewport=packet.image_clip_to_viewport,
+                image_clip_to_viewport=packet.image_clip_to_viewport or (
+                    isinstance(material, ImageMaterial) and complete_quad is None
+                ),
                 cache_key=packet.cache_key,
                 billboard=packet.billboard,
                 source_id=packet.source_id,
@@ -967,6 +1004,7 @@ class CpuRenderer3D:
         assert isinstance(material, ImageMaterial)
         if len(entry.camera_points) != 4:
             return 0
+        parent = self._stream_parent(context, target, entry, frame)
         emitted = 0
         for row in range(material.tessellation):
             v0 = row / material.tessellation
@@ -978,28 +1016,36 @@ class CpuRenderer3D:
                     _bilinear_quad(entry.camera_points, u, v)
                     for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1))
                 )
-                screen_points = tuple(
-                    frame.camera.camera_to_screen(point, frame.viewport)
-                    for point in camera_points
-                )
                 uv_points = tuple(
                     _bilinear_quad(material.uv_coordinates, u, v)
                     for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1))
                 )
-                dcg.DrawImage(
-                    context,
-                    parent=target,
-                    texture=texture,
-                    p1=screen_points[0],
-                    p2=screen_points[1],
-                    p3=screen_points[2],
-                    p4=screen_points[3],
-                    uv1=uv_points[0],
-                    uv2=uv_points[1],
-                    uv3=uv_points[2],
-                    uv4=uv_points[3],
+                vertices = _clip_image_cell_near(camera_points, uv_points, frame.camera.near_plane)
+                if len(vertices) < 3:
+                    continue
+                screen_points = [
+                    frame.camera.camera_to_screen(point, frame.viewport) for point, _uv in vertices
+                ]
+                indices = (
+                    [(0, 1, 2, 3)] if len(vertices) == 4
+                    else [(0, index, index + 1, index + 1) for index in range(1, len(vertices) - 1)]
                 )
-                emitted += 1
+                for a, b, c, d in indices:
+                    # DrawImage accepts four corners; repeat the last for clipped triangles.
+                    dcg.DrawImage(
+                        context,
+                        parent=parent,
+                        texture=texture,
+                        p1=screen_points[a],
+                        p2=screen_points[b],
+                        p3=screen_points[c],
+                        p4=screen_points[d],
+                        uv1=vertices[a][1],
+                        uv2=vertices[b][1],
+                        uv3=vertices[c][1],
+                        uv4=vertices[d][1],
+                    )
+                    emitted += 1
         return emitted
 
     def _emit_quad_image(

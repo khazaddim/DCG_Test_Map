@@ -306,7 +306,7 @@ def test_image_material_uses_complete_quad_and_preserves_tessellation_metadata()
 
 @pytest.mark.parametrize(
     "case",
-    ("solid", "image", "viewport_clipped_image", "viewport_fallback_image",
+    ("solid", "image", "viewport_clipped_image", "viewport_partial_image",
      "near_clipped_image", "near_clipped_viewport_image"),
 )
 @pytest.mark.parametrize("reuse_camera_transforms", (True, False))
@@ -356,7 +356,7 @@ def test_polygon_projection_transforms_and_preserves_output(
 
     assert entry is not None
     repetitions = 1 if reuse_camera_transforms else {
-        "solid": 2, "image": 3, "viewport_clipped_image": 2, "viewport_fallback_image": 3,
+        "solid": 2, "image": 3, "viewport_clipped_image": 2, "viewport_partial_image": 3,
         "near_clipped_image": 4, "near_clipped_viewport_image": 3,
     }[case]
     assert calls == list(points) * repetitions
@@ -368,13 +368,14 @@ def test_polygon_projection_transforms_and_preserves_output(
         expected_quad.average_depth if expected_quad is not None else expected_projection.average_depth
     )
     if case.startswith("near_clipped"):
-        assert isinstance(entry.material, SolidMaterial)
+        assert entry.material is material
         assert any(point[2] < camera.near_plane for point in entry.camera_points)
     elif case == "viewport_clipped_image":
         assert entry.material is material
         assert entry.image_points == tuple(camera.camera_to_screen(point, viewport) for point in expected_camera_points)
-    elif case == "viewport_fallback_image":
-        assert isinstance(entry.material, SolidMaterial)
+    elif case == "viewport_partial_image":
+        assert entry.material is material
+        assert entry.image_clip_to_viewport
     else:
         assert entry.material is material
 
@@ -418,6 +419,61 @@ def test_image_material_emits_one_draw_image_per_tessellation_cell() -> None:
     assert [type(child).__name__ for child in layer.children].count("DrawImage") == 4
 
 
+@pytest.mark.parametrize("outside_corners", [1, 2, 4])
+def test_image_near_clipping_preserves_interpolated_uvs_and_rejects_hidden_cells(outside_corners: int) -> None:
+    context = dcg.Context()
+    frame = make_sort_frame()
+    material = ImageMaterial(
+        texture=dcg.Texture(context), tessellation=1,
+        uv_coordinates=((0.1, 0.9), (0.8, 0.9), (0.8, 0.2), (0.1, 0.2)),
+    )
+    if outside_corners == 1:
+        camera_points = ((-0.1, -0.1, 0.5), (0.3, -0.1, 2.0), (0.3, 0.1, 4.0), (-0.1, 0.1, 2.5))
+        expected_uvs = ((0.1, 0.725), (0.1 + 0.7 / 3, 0.9))
+        intersections = ((-0.1, -0.05, 1.0), (-0.1 + 0.4 / 3, -0.1, 1.0))
+    else:
+        far_depth = 10.0 if outside_corners == 2 else 0.5
+        camera_points = ((-0.2, -0.2, 0.5), (0.2, -0.2, 0.5),
+                         (0.2, 0.2, far_depth), (-0.2, 0.2, far_depth))
+        expected_uvs = ((0.1, 0.9 - 0.7 / 19), (0.8, 0.9 - 0.7 / 19))
+        intersections = ((-0.2, -0.2 + 0.4 / 19, 1.0), (0.2, -0.2 + 0.4 / 19, 1.0))
+    distance = frame.camera.distance(frame.viewport)
+    packet = scene_module.WorldRenderPacket(
+        kind="polygon", material=material,
+        points=tuple((x, y, distance - depth) for x, y, depth in camera_points),
+    )
+    renderer = CpuRenderer3D()
+    entry = renderer._project_packet(packet, 0, frame, ProjectionPipeline(frame.camera, frame.viewport))
+    if outside_corners == 4:
+        assert entry is None
+        return
+    assert entry is not None and entry.material is material
+    assert all(frame.viewport.contains(point) for point in entry.points)
+    layer = dcg.DrawingList(context)
+    try:
+        emitted = renderer._emit_entry(context, layer, entry, frame, (entry,))
+        assert emitted == (3 if outside_corners == 1 else 1)
+        clip = next(child for child in layer.children if type(child).__name__ == "DrawingClip")
+        images = list(clip.children)
+        assert all(type(image).__name__ == "DrawImage" for image in images)
+        corners = [
+            (point, uv) for image in images
+            for point, uv in zip((image.p1, image.p2, image.p3, image.p4), (image.uv1, image.uv2, image.uv3, image.uv4))
+        ]
+        for expected_uv, intersection in zip(expected_uvs, intersections):
+            expected_screen = frame.camera.camera_to_screen(intersection, frame.viewport)
+            assert any(
+                tuple(uv) == pytest.approx(expected_uv) and tuple(point) == pytest.approx(expected_screen)
+                for point, uv in corners
+            )
+        assert all(
+            math.isfinite(value) for image in images
+            for point in (image.p1, image.p2, image.p3, image.p4) for value in point
+        )
+    finally:
+        layer.delete_item()
+
+
 def test_image_material_preserves_uv_coordinates_on_emitted_draw_image() -> None:
     context = dcg.Context()
     texture = dcg.Texture(context)
@@ -447,9 +503,13 @@ def test_image_material_preserves_uv_coordinates_on_emitted_draw_image() -> None
         assert math.isclose(emitted_uv[1], expected_uv[1], rel_tol=0.0, abs_tol=1e-6)
 
 
-def test_clipped_image_quad_falls_back_to_shaded_solid_polygon() -> None:
+def test_viewport_clipped_image_retains_uvs_inside_drawing_clip() -> None:
+    context = dcg.Context()
     frame = make_sort_frame()
-    material = ImageMaterial(texture=object(), fill=(100, 120, 140), shaded=True)
+    material = ImageMaterial(
+        texture=dcg.Texture(context), tessellation=1,
+        uv_coordinates=((0.1, 0.2), (0.8, 0.2), (0.8, 0.9), (0.1, 0.9)),
+    )
     packet = scene_module.WorldRenderPacket(
         kind="polygon",
         points=((-1000.0, -10.0, 50.0), (10.0, -10.0, 50.0), (10.0, 10.0, 50.0), (-10.0, 10.0, 50.0)),
@@ -460,8 +520,22 @@ def test_clipped_image_quad_falls_back_to_shaded_solid_polygon() -> None:
     entry = CpuRenderer3D()._project_packet(packet, 0, frame, ProjectionPipeline(frame.camera, frame.viewport))
 
     assert entry is not None
-    assert isinstance(entry.material, SolidMaterial)
-    assert entry.material.fill != material.fill
+    assert entry.material is material
+    assert entry.image_clip_to_viewport
+    layer = dcg.DrawingList(context)
+    try:
+        assert CpuRenderer3D()._emit_entry(context, layer, entry, frame, (entry,)) == 1
+        clip = next(child for child in layer.children if type(child).__name__ == "DrawingClip")
+        assert tuple(clip.pmin) == (0.0, 0.0)
+        assert tuple(clip.pmax) == (frame.viewport.width, frame.viewport.height)
+        assert clip.clip_rendering
+        image = clip.children[0]
+        assert type(image).__name__ == "DrawImage"
+        assert image.p1[0] < 0
+        for actual, expected in zip((image.uv1, image.uv2, image.uv3, image.uv4), material.uv_coordinates):
+            assert tuple(actual) == pytest.approx(expected)
+    finally:
+        layer.delete_item()
 
 
 def test_animated_image_material_cycles_frames_with_offset_and_loop_timing() -> None:

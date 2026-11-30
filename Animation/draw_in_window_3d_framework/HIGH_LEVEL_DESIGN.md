@@ -114,7 +114,7 @@ where they supersede it.
 |---|---|---|---|
 | Camera | Yaw-then-pitch transform, screen-down camera y, focal length/zoom relationship, ground-ray conversion | Module-level viewport constants in reusable math | Instance-scoped `Camera3D` and `Viewport` with the same transform conventions |
 | Geometry clipping | Camera-space near-plane clipping before projection; screen-space polygon/line clipping after projection; cleanup of duplicate, collinear, and zero-area polygons | Projecting geometry before near clipping or independently clamping polygon vertices | Demo 11's ordered clipping pipeline, parameterized by viewport and near plane |
-| Textured clipping | Solid geometry remains visible when a texture cannot be mapped safely | Assuming an unclipped four-corner image can represent a clipped quad | Demo 11.1/13.1 solid shaded fallback until UV-aware clipping exists |
+| Textured clipping | Keep visible textured geometry while clipping | Replacing a partially visible texture with a solid face | Clip tessellation cells at the near plane with interpolated UVs; apply viewport drawing clips |
 | Collision | World-bound clamping of the player candidate | Mutating position first or allowing the player to intersect boxes as in demo 11 | Demo 12 candidate-first AABB validation with a configurable separation gap |
 | Render ordering | Average depth remains available as a deterministic fallback and low-cost option | Average-depth painter order as the general default | Demo 13 overlap-aware topological order, with cycle fallback to stable average depth |
 | Animation | Event-driven projection and DearCyGui-owned frame cycling | Rebuilding every animation on every viewport frame, or treating every stream as an overlay | The three ownership and ordering contracts defined below |
@@ -219,10 +219,11 @@ near-plane clipping.
 
   `project_complete_quad()` is intentionally stricter than general polygon
   projection. It returns `None` if any corner is behind the near plane or outside
-  the viewport. A textured material then emits the clipped, shaded solid polygon
-  instead. This preserves visible geometry without pretending that the original
-  four UV corners describe a newly clipped polygon. UV-aware clipping can later
-  replace this fallback without changing the object or sorting interfaces.
+  the viewport. The renderer retains four-corner image materials even in that
+  case, using the cleaned projected polygon for ordering and the original
+  camera-space quad for tessellation. Each image cell is near-clipped together
+  with its UV coordinates before projection; a viewport drawing clip limits
+  the resulting images without remapping their UVs.
 
 ### Layer 2: Scene Model
 
@@ -942,9 +943,13 @@ The render lifecycle is:
   solid faces are suppressed.
 7. Return diagnostics such as packet counts, clipped counts, and cycle state.
 
-When a textured entry fails `project_complete_quad()`, the renderer emits its
-already clipped solid polygon using the material's shaded fallback color. It
-must not pass the unclipped corners to `DrawImage` or omit the face.
+When a textured quad fails `project_complete_quad()`, the renderer keeps its
+texture and clips each tessellation cell against the near plane, interpolating
+UVs at edge intersections. Clipped polygons with three or five corners emit
+triangle fans via `DrawImage` with a repeated final corner. A `DrawingClip`
+restricts image output to the viewport. Fully hidden cells emit nothing;
+fully visible quads preserve their existing tessellation. Non-quad image
+packets still use the solid-material fallback.
 
 Opaque world surfaces should be ordered together. Explicit overlay layers,
 such as the always-visible star in demos 11.1 and 14, are rendered after world
@@ -1596,16 +1601,16 @@ separation.
 - Face winding determines normals and back-face culling. Reversed winding is
   not silently repaired.
 - Screen clipping and polygon cleanup happen before a packet enters ordering.
-- General solid polygons may be partially clipped and remain visible; complete
-  image quads use the stricter fallback contract until UV-aware clipping is
-  implemented.
+- Solid polygons and image quads may be partially clipped and remain visible.
+  Image tessellation cells carry their UVs through near clipping and use
+  viewport drawing clips.
 - The overlap sorter assumes convex projected polygons and planar world faces.
 - Alpha-blended triangles require far-to-near ordering and double-sided
   emission for closed translucent shells. Results are approximate when
   constraints cycle or geometry intersects.
 - A stable index is required for deterministic ties and cycle fallback.
-- Textured quads that require near-plane clipping need either UV-aware clipping
-  or a solid-material fallback. The demos currently use the fallback.
+- Textured quads use UV-aware near-plane clipping; unsupported non-quad image
+  packets retain the solid-material fallback.
 - Tessellated image mapping is an approximation whose cost grows with the
   square of the subdivision count.
 - Persistent overlay streams live outside clearable scene layers. Preprojected
