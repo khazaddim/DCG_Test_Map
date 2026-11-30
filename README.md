@@ -80,8 +80,39 @@ For the larger reference demo, inspect `Demos/main_demo/drawings.py`.
 
 ## Optional Taichi exact-test profiling
 
+### Lakeside hillside town
+
+Run the separate hillside experiment (the original town is unchanged):
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py
+```
+
+The [editable world](Animation/ported_demos/hillside_town_hot_reload_world.py)
+combines gently rolling faceted terrain, three long road traverses joined by
+squared-off hairpins, seven houses on adjoining downhill terraces, a larger
+80-by-80 corner lake, and generated transparent broadleaf, pine, and
+flowering-shrub sprites in varied-size clusters, including three dense forest
+groves with nine trees and low undergrowth each. Arrow keys move the
+terrain-following avatar; houses,
+tree trunks, and water block movement. Pitch/yaw/zoom and **Reload world** use
+the existing persistent host. Edit the world feature switches to compare
+foliage, houses, water, roads, and face-attached terrain grid edges.
+
+Road and water cells replace meadow cells rather than overlaying them.
+Sprites are static yaw-facing billboards, not modeled trees or wind animation;
+small level terraces prevent the sprite quads from intersecting the hillside.
+Textures are rebuilt and retained by each candidate world module on reload.
+The launcher accepts the same optional Taichi and `--legacy-mesh-edges`
+switches described below.
+
 See [Taichi demo modes and performance](TAICHI_DEMO_MODES.md) for all launch
 commands and example comparisons.
+
+All interactive profiling demos show a large live **FPS** readout above the
+telemetry controls, even when telemetry is disabled or paused. It measures
+viewport frame rate, not scene-rebuild throughput. Restart running demos to
+load shared panel changes.
 
 The shared profiling launchers accept independent opt-in Taichi CPU stages:
 `--taichi-exact-tests` for overlap/depth tests, `--taichi-projection` for

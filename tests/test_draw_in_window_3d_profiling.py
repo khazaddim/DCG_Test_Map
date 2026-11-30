@@ -371,6 +371,35 @@ def test_panel_throttle_controls_shutdown_and_no_extra_renders(viewport, tmp_pat
     panel.window.delete_item()
 
 
+def test_live_fps_counts_viewport_frames_even_with_telemetry_disabled(viewport, tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    telemetry = viewport.telemetry
+    telemetry.set_enabled(False)
+    panel = ProfilingPanel(viewport.context, telemetry, output_directory=tmp_path)
+    metrics = SimpleNamespace(frame_count=-1)
+    monkeypatch.setattr(panel, "_viewport", SimpleNamespace(metrics=metrics))
+    revision = viewport.last_render_revision
+    try:
+        assert panel.refresh(now=0.0)
+        assert panel.fps.value == "FPS  --"
+        metrics.frame_count = 0
+        assert panel.refresh(now=0.25)
+        assert panel.fps.value == "FPS  --"
+        metrics.frame_count = 6
+        assert not panel.refresh(now=0.35)
+        metrics.frame_count = 15
+        assert panel.refresh(now=0.5)
+        assert panel.fps.value == "FPS  60.0"
+        telemetry.set_paused(True)
+        assert panel.refresh(now=0.75)
+        assert panel.fps.value == "FPS  0.0"
+        assert not telemetry.samples
+        assert viewport.last_render_revision == revision
+    finally:
+        panel.window.delete_item()
+
+
 def fresh_world():
     return host.load_world_candidate(town_hot_reload_world)
 

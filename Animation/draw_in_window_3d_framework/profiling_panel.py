@@ -21,6 +21,8 @@ class ProfilingPanel:
     ) -> None:
         self.telemetry = telemetry
         self.output_directory = output_directory
+        self._viewport = context.viewport
+        self._last_frame_count: int | None = None
         self._actions: SimpleQueue[str] = SimpleQueue()
         self._last_refresh = float("-inf")
         self._rebuilt_since_refresh = False
@@ -29,6 +31,14 @@ class ProfilingPanel:
         self.window = dcg.Window(
             context, parent=parent, label="CPU rebuild profiling",
             width=660, height=750,
+        )
+        self.fps = dcg.Text(
+            context, parent=self.window, value="FPS  --",
+            font=dcg.AutoFont(context, base_size=32), color=(115, 225, 255),
+        )
+        dcg.Text(
+            context, parent=self.window,
+            value="Live viewport frames / second; not rebuild throughput",
         )
         self.status = dcg.Text(context, parent=self.window, value="Telemetry disabled")
         self.message = dcg.Text(context, parent=self.window, value="Outputs: " + str(output_directory))
@@ -113,6 +123,13 @@ class ProfilingPanel:
         if now - self._last_refresh < 0.2:
             return False
         start = perf_counter()
+        elapsed = now - self._last_refresh
+        frame_count = self._viewport.metrics.frame_count
+        if self._last_frame_count is not None and frame_count >= self._last_frame_count:
+            self.fps.value = f"FPS  {(frame_count - self._last_frame_count) / elapsed:.1f}"
+        else:
+            self.fps.value = "FPS  --"
+        self._last_frame_count = frame_count if frame_count >= 0 else None
         self._last_refresh = now
         snapshot = self.telemetry.snapshot()
         samples = snapshot["samples"]

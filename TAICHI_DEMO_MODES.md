@@ -10,6 +10,15 @@ exact polygon-overlap/depth tests. All selected CPU stages share one
 double-precision runtime. Each remains opt-in; Python is the default.
 Experimental Vulkan remains limited to float32 exact tests.
 
+Every interactive profiling demo has a large cyan **FPS** readout at the top
+of its profiling panel. It measures completed viewport frames over the latest
+panel-refresh interval (about 0.2 seconds), including event handling, drawing,
+VSync, and idle waiting. It remains active when rebuild telemetry is disabled
+or paused; `--` means no frame-rate sample is available yet. This is not GPU
+throughput or the reciprocal of `total_rebuild`: the retained world can remain
+unchanged across many UI frames. Restart an already-running demo to load the
+updated shared panel; **Reload world** only reloads world definitions.
+
 ## Run the interactive temple
 
 Run one command at a time. Close the window before launching another mode.
@@ -275,6 +284,89 @@ At yaw −35°, pitch 55°, zoom 1.0 and 1100×700, the town's line occlusion
 dropped from 156 ms to 0.2 ms and its total rebuild from 205 ms to 47 ms. See
 [Comparing styled mesh edges](README.md#comparing-styled-mesh-edges) for the
 cave numbers and caveats.
+
+## Lakeside hillside town
+
+This separate world exercises sloped terrain and face-attached mesh edges
+without changing the original town:
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase
+```
+
+Run one mode at a time. The [world definition](Animation/ported_demos/hillside_town_hot_reload_world.py)
+contains three long traverses with squared-off hairpins, a gentler road grade,
+adjoining level house terraces, an 80-by-80 corner lake, and
+world-owned transparent tree/shrub sprites. Arrow keys follow the land mesh;
+water, buildings, and tree trunks block movement. Edit feature switches and
+press **Reload world** to compare geometry groups. Add `--legacy-mesh-edges`
+to compare the terrain grid and roof edges with standalone occluded lines.
+Billboards retain Python projection. No Taichi speedup is claimed for this
+new workload.
+
+## Accelerating all stages on laptop
+
+These commands enable all three Taichi CPU stages with up to eight threads.
+Run one at a time; close the current demo before starting another.
+
+**Town**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+**Lakeside Hillside Town**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+**Cave**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+**Complex Cave**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\complex_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+**Trippy Cave**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\trippy_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+**Volcano Cave**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\volcano_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+**Frozen Temple**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\frozen_temple_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+**Organic Frozen Temple**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+**Wizard Room**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
+Eight is a maximum thread count, not a guarantee of higher performance.
+Unsupported work and fallbacks still run in Python; check the profiling panel
+for actual backend coverage and compare matched views before judging speed.
 
 ## Example performance ranking
 
