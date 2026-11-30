@@ -41,6 +41,9 @@ def test_geometry_clearance_grid_and_starting_position() -> None:
                     for (a_min, a_max), (b_min, b_max) in zip(triangle_bounds, bounds(box))
                 ), (triangle_bounds, box.center)
     floors = [obj for obj in scene.iter_visible() if isinstance(obj, GroundPlane3D)]
+    assert max(floor.bounds[2] for floor in floors) == 180.0
+    assert max(floor.bounds[3] for floor in floors) == 270.0
+    assert avatar.size == (4.0, 4.0, 5.5)
     assert sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in (floor.bounds for floor in floors)) == room.WORLD_W * room.WORLD_H
     assert all(not floor.material.line_occluder for floor in floors)
     lines = [obj for obj in scene.iter_visible() if isinstance(obj, Line3D)]
@@ -50,7 +53,7 @@ def test_geometry_clearance_grid_and_starting_position() -> None:
     }
     assert {(line.start[1], line.end[1]) for line in lines if line.start[0] == 0 and line.end[0] == room.WORLD_W} == {
         (y, y) for y in range(0, int(room.WORLD_H) + 1, int(room.GRID_STEP))
-    }
+    } | {(room.WORLD_H, room.WORLD_H)}
     assert room.build_collision_world().first_blocker(
         room.AabbFootprint.from_center(*avatar.center[:2], room.AVATAR_SIZE, room.AVATAR_SIZE)
     ) is None
@@ -96,11 +99,12 @@ def test_wall_corners_and_widened_pillar_collisions() -> None:
     boxes = [obj for obj in scene.iter_visible() if isinstance(obj, Box3D)]
     wall_boxes = [next(obj for obj in boxes if obj.center[:2] == center) for _, _, center, _ in room.WALL_SPECS[:2]]
     back, left = wall_boxes
+    assert back.size == (180.0, 6.0, 96.0)
     assert bounds(back)[1][0] - bounds(left)[1][1] == pytest.approx(room.PART_GAP)
     pillar = next(obj for obj in boxes if obj.center[:2] == room.PILLAR_CENTERS[0] and obj.center[2] == room.PART_GAP)
-    assert pillar.size[:2] == (14.0, 14.0)
+    assert pillar.size[:2] == (21.0, 21.0)
     x, y = room.PILLAR_CENTERS[0]
-    blocker = room.build_collision_world().first_blocker(room.AabbFootprint.from_center(x + 6.0, y, 1.0, 1.0))
+    blocker = room.build_collision_world().first_blocker(room.AabbFootprint.from_center(x + 9.0, y, 1.0, 1.0))
     assert blocker is not None and blocker.owner == "pillar 1"
 
 
@@ -143,7 +147,7 @@ def test_night_windows_are_reloadable_and_follow_back_wall_switch(zoom: float) -
 
     drawing = dcg.DrawingList(context)
     try:
-        camera = Camera3D(target=(60.0, 140.0, 0.0), yaw_deg=180, pitch_deg=52, zoom=zoom)
+        camera = Camera3D(target=(90.0, 210.0, 0.0), yaw_deg=180, pitch_deg=52, zoom=zoom)
         stats = CpuRenderer3D().render(context, drawing, prepared.scene, camera, Viewport(900, 600))
         assert not stats.cycle_detected
         images = [
@@ -207,9 +211,9 @@ def test_elevation_switch_replaces_support_rails_and_throne_height() -> None:
 
 def test_divider_and_gallery_rails_block_edges_without_closing_the_center_aisle() -> None:
     collisions = room.build_collision_world()
-    for x, y in ((27.0, 116.0), (16.5, 60.0), (60.0, 147.5)):
+    for x, y in ((40.5, 174.0), (27.75, 90.0), (90.0, 221.25)):
         assert collisions.first_blocker(room.AabbFootprint.from_center(x, y, room.AVATAR_SIZE, room.AVATAR_SIZE)) is not None
-    assert collisions.first_blocker(room.AabbFootprint.from_center(60.0, 116.0, room.AVATAR_SIZE, room.AVATAR_SIZE)) is None
+    assert collisions.first_blocker(room.AabbFootprint.from_center(90.0, 174.0, room.AVATAR_SIZE, room.AVATAR_SIZE)) is None
     candidate = host.load_world_candidate(room)
     candidate.DIVIDER_ENABLED = False
     assert not any(collider.owner in {"left divider", "right divider"} for collider in candidate.build_collision_world().colliders)
@@ -219,13 +223,48 @@ def test_controller_climbs_and_descends_the_throne_stairs() -> None:
     context = dcg.Context()
     controller = host.build_ui(context, world_module=room)
     try:
-        controller.avatar.center = (42.0, 120.0, 0.0)
-        for _step in range(8):
+        controller.avatar.center = (63.0, 180.0, 0.0)
+        for _step in range(12):
             controller.move_down()
-        assert controller.avatar.center == pytest.approx((42.0, 152.0, room.GALLERY_HEIGHT))
-        for _step in range(8):
+        assert controller.avatar.center == pytest.approx((63.0, 228.0, room.GALLERY_HEIGHT))
+        for _step in range(12):
             controller.move_up()
-        assert controller.avatar.center == pytest.approx((42.0, 120.0, 0.0))
+        assert controller.avatar.center == pytest.approx((63.0, 180.0, 0.0))
+    finally:
+        controller.viewport.delete_item()
+
+
+@pytest.mark.parametrize("start_x", [14.0, 158.0])
+def test_side_galleries_allow_two_grid_squares_of_lateral_movement(start_x: float) -> None:
+    context = dcg.Context()
+    controller = host.build_ui(context, world_module=room)
+    try:
+        controller.avatar.center = (start_x, 19.0, 0.0)
+        for _step in range(21):
+            controller.move_down()
+        assert controller.avatar.center == pytest.approx((start_x, 103.0, room.GALLERY_HEIGHT))
+        for _step in range(2):
+            controller.move_right()
+        assert controller.avatar.center == pytest.approx((start_x + 8.0, 103.0, room.GALLERY_HEIGHT))
+        for _step in range(2):
+            controller.move_left()
+        assert controller.avatar.center == pytest.approx((start_x, 103.0, room.GALLERY_HEIGHT))
+    finally:
+        controller.viewport.delete_item()
+
+
+@pytest.mark.parametrize(("start_x", "stair_x", "direction"), [(78.0, 66.0, -1), (102.0, 114.0, 1)])
+def test_player_can_turn_from_the_aisle_into_both_throne_stairs(start_x: float, stair_x: float, direction: int) -> None:
+    context = dcg.Context()
+    controller = host.build_ui(context, world_module=room)
+    try:
+        controller.avatar.center = (start_x, 183.0, 0.0)
+        for _step in range(3):
+            controller._move(direction * room.GRID_STEP, 0.0)
+        assert controller.avatar.center == pytest.approx((stair_x, 183.0, 0.0))
+        for _step in range(11):
+            controller.move_down()
+        assert controller.avatar.center == pytest.approx((stair_x, 227.0, room.GALLERY_HEIGHT))
     finally:
         controller.viewport.delete_item()
 
@@ -269,7 +308,7 @@ def test_profiling_launcher_renders_and_reloads_world(monkeypatch: pytest.Monkey
 
 @pytest.mark.parametrize("pitch", [0.0, 52.0, 78.0])
 @pytest.mark.parametrize("zoom", [3.5, 12.0])
-@pytest.mark.parametrize("target", [(60.0, 20.0), room.AVATAR_START_XY, (60.0, 140.0)])
+@pytest.mark.parametrize("target", [(90.0, 30.0), room.AVATAR_START_XY, (90.0, 210.0)])
 def test_camera_rotation_preserves_depth_constraints(pitch: float, zoom: float, target: tuple[float, float]) -> None:
     context = dcg.Context()
     scene, _ = room.build_scene(room.create_road_texture(context))

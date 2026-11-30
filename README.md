@@ -507,7 +507,7 @@ Run the [Throne Room launcher](Animation/ported_demos/throne_room_hot_reload_pro
 ```
 
 The separate [reloadable world](Animation/ported_demos/throne_room_hot_reload_world.py)
-has a gridded stone encounter floor, dark central aisle, crown inlay, tall
+has a 180-by-270 gridded stone encounter floor, dark central aisle, crown inlay, tall
 pillars and walls, a raised throne, and ornate night-sky window panels beside
 the throne and along the adjacent left wall. Only one throne-side window has
 a crescent moon; the other windows show moonless night skies. Windows follow
@@ -519,7 +519,14 @@ wall, window, pillar, throne, elevation, divider, and grid switches can be
 edited and applied with **Reload world**. Pillars and the raised dais block
 movement. `ELEVATED_AREAS_ENABLED` adds walkable side galleries, six-tread
 stairways, and a raised throne terrace. Movement follows the actual tread and
-landing heights; low parapets block gallery edges. `DIVIDER_ENABLED` adds a
+landing heights; low parapets block gallery edges. The architecture is 50%
+larger in all three dimensions than the original room, while the player and
+4-unit battle grid are unchanged. Side galleries are widened further to
+18 units, with pillars shifted inward so players can move sideways by at
+least two grid squares after accounting for their footprint and collision gap.
+The throne stair entrances
+are set back from the divider to leave room for the player and collision
+clearance to turn in from the central aisle. `DIVIDER_ENABLED` adds a
 low cross-room wall with a central aisle opening. The throne dais itself
 remains a scenic blocker above the terrace. Disabling elevation restores the
 original flat floor and scenic dais step. Profiling

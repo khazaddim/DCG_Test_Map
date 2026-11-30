@@ -27,17 +27,17 @@ from Animation.draw_in_window_3d_framework import (
 )
 
 
-WORLD_W = 120.0
-WORLD_H = 180.0
+WORLD_W = 180.0
+WORLD_H = 270.0
 GRID_STEP = 4.0
 FLOOR_GRID_STEP = GRID_STEP
 AVATAR_SIZE = 4.0
 AVATAR_HEIGHT = 5.5
 AVATAR_START_XY = (WORLD_W * 0.5, WORLD_H * 0.5)
 COLLISION_GAP = 1.0
-PART_GAP = 0.2
-WALL_HEIGHT = 64.0
-PILLAR_HEIGHT = 55.0
+PART_GAP = 0.3
+WALL_HEIGHT = 96.0
+PILLAR_HEIGHT = 82.5
 
 ROOM_ENABLED = True
 FLOOR_GRID_ENABLED = True
@@ -64,34 +64,34 @@ FLOOR_GRID_COLOR = (110, 97, 113)
 INLAY_COLOR = (194, 164, 119)
 
 WALL_SPECS = (
-    ("back wall", "BACK_WALL_ENABLED", (60.0, 178.0), (120.0, 4.0)),
-    ("left wall", "LEFT_WALL_ENABLED", (2.0, 87.9), (4.0, 175.8)),
-    ("right wall", "RIGHT_WALL_ENABLED", (118.0, 87.9), (4.0, 175.8)),
-    ("front wall", "FRONT_WALL_ENABLED", (60.0, 2.0), (111.6, 4.0)),
+    ("back wall", "BACK_WALL_ENABLED", (90.0, 267.0), (180.0, 6.0)),
+    ("left wall", "LEFT_WALL_ENABLED", (3.0, 131.85), (6.0, 263.7)),
+    ("right wall", "RIGHT_WALL_ENABLED", (177.0, 131.85), (6.0, 263.7)),
+    ("front wall", "FRONT_WALL_ENABLED", (90.0, 3.0), (167.4, 6.0)),
 )
-PILLAR_CENTERS = tuple((x, y) for x in (24.0, 96.0) for y in (42.0, 74.0, 106.0, 138.0))
-PILLAR_BASE_WIDTH = 14.0
-PILLAR_SHAFT_WIDTH = 10.0
-WINDOW_CENTERS = (32.0, 88.0)
-SIDE_WINDOW_CENTERS = (26.0, 58.0, 90.0, 122.0, 154.0)
+PILLAR_CENTERS = tuple((x, y) for x in (40.0, 140.0) for y in (63.0, 111.0, 159.0, 207.0))
+PILLAR_BASE_WIDTH = 21.0
+PILLAR_SHAFT_WIDTH = 15.0
+WINDOW_CENTERS = (48.0, 132.0)
+SIDE_WINDOW_CENTERS = (39.0, 87.0, 135.0, 183.0, 231.0)
 WINDOW_TEXTURE_SIZE = (128, 512)
-DAIS_CENTER = (60.0, 158.0)
-DAIS_SIZE = (24.0, 14.0)
-STEP_CENTER = (60.0, 148.8)
-STEP_SIZE = (20.0, 4.0)
-GALLERY_HEIGHT = 8.0
+DAIS_CENTER = (90.0, 237.0)
+DAIS_SIZE = (36.0, 21.0)
+STEP_CENTER = (90.0, 223.2)
+STEP_SIZE = (30.0, 6.0)
+GALLERY_HEIGHT = 12.0
 STAIR_STEPS = 6
 # Name, x range, stair start/end, and gallery end.
 WALKWAYS = (
-    ("left gallery", 6.0, 16.0, 16.0, 40.0, 100.0),
-    ("right gallery", 104.0, 114.0, 16.0, 40.0, 100.0),
-    ("left throne stairs", 36.0, 48.0, 124.0, 148.0, 148.0),
-    ("right throne stairs", 72.0, 84.0, 124.0, 148.0, 148.0),
+    ("left gallery", 9.0, 27.0, 24.0, 60.0, 150.0),
+    ("right gallery", 153.0, 171.0, 24.0, 60.0, 150.0),
+    ("left throne stairs", 54.0, 72.0, 192.0, 222.0, 222.0),
+    ("right throne stairs", 108.0, 126.0, 192.0, 222.0, 222.0),
 )
-THRONE_TERRACE_BOUNDS = (36.0, 148.0, 84.0, 172.0)
+THRONE_TERRACE_BOUNDS = (54.0, 222.0, 126.0, 258.0)
 DIVIDER_SPECS = (
-    ("left divider", (27.0, 116.0, PART_GAP), (42.0, 2.0, 10.0)),
-    ("right divider", (93.0, 116.0, PART_GAP), (42.0, 2.0, 10.0)),
+    ("left divider", (40.5, 174.0, PART_GAP), (63.0, 3.0, 15.0)),
+    ("right divider", (139.5, 174.0, PART_GAP), (63.0, 3.0, 15.0)),
 )
 
 
@@ -179,17 +179,17 @@ def add_floor(scene: Scene3D) -> None:
     floor = replace(FLOOR_MATERIAL, line_occluder=False)
     aisle = replace(AISLE_MATERIAL, line_occluder=False)
     for bounds, material in (
-        ((0.0, 0.0, 48.0, WORLD_H), floor),
-        ((48.0, 0.0, 72.0, WORLD_H), aisle),
-        ((72.0, 0.0, WORLD_W, WORLD_H), floor),
+        ((0.0, 0.0, 72.0, WORLD_H), floor),
+        ((72.0, 0.0, 108.0, WORLD_H), aisle),
+        ((108.0, 0.0, WORLD_W, WORLD_H), floor),
     ):
         scene.add(GroundPlane3D(bounds=bounds, z=0.0, material=material))
     if ROOM_ENABLED:
-        for x in (49.0, 51.0, 69.0, 71.0):
-            add_floor_line(scene, (x, 4.0), (x, 148.0), INLAY_COLOR)
+        for x in (73.5, 76.5, 103.5, 106.5):
+            add_floor_line(scene, (x, 6.0), (x, 222.0), INLAY_COLOR)
         # A geometric crown on the central aisle marks the encounter floor.
-        crown = ((53.0, 92.0), (54.5, 101.0), (57.5, 96.0), (60.0, 103.0),
-                 (62.5, 96.0), (65.5, 101.0), (67.0, 92.0), (53.0, 92.0))
+        crown = ((79.5, 138.0), (81.75, 151.5), (86.25, 144.0), (90.0, 154.5),
+                 (93.75, 144.0), (98.25, 151.5), (100.5, 138.0), (79.5, 138.0))
         for start, end in zip(crown, crown[1:]):
             add_floor_line(scene, start, end, INLAY_COLOR)
     if flags["FLOOR_GRID_ENABLED"]:
@@ -234,7 +234,7 @@ def build_elevated_meshes() -> tuple[TriangleMesh3D, ...]:
         ((x0, y0, 0.0), (x0, y1, 0.0), (x0, y1, z), (x0, y0, z)),
         ((x1, y1, 0.0), (x1, y0, 0.0), (x1, y0, z), (x1, y1, z)),
         ((x0, y1, 0.0), (x1, y1, 0.0), (x1, y1, z), (x0, y1, z)),
-        ((48.0, y0, 0.0), (72.0, y0, 0.0), (72.0, y0, z), (48.0, y0, z)),
+        ((72.0, y0, 0.0), (108.0, y0, 0.0), (108.0, y0, z), (72.0, y0, z)),
     ]))
     return tuple(meshes)
 
@@ -262,19 +262,19 @@ def elevated_barrier_specs() -> tuple[tuple[str, Vec3, Vec3], ...]:
         if gallery_end > stair_end:
             intervals.append((stair_end, gallery_end, GALLERY_HEIGHT))
         for index, (start, end, z) in enumerate(intervals):
-            for side, x in (("left", x0 - 0.5), ("right", x1 + 0.5)):
+            for side, x in (("left", x0 - 0.75), ("right", x1 + 0.75)):
                 specs.append((
                     f"{name} {side} rail {index}", (x, (start + end) * 0.5, z + PART_GAP),
-                    (0.4, end - start - 2 * PART_GAP, 2.0),
+                    (0.6, end - start - 2 * PART_GAP, 3.0),
                 ))
         if gallery_end > stair_end:
-            specs.append((f"{name} end rail", ((x0 + x1) * 0.5, gallery_end + 0.5, GALLERY_HEIGHT + PART_GAP),
-                          (x1 - x0, 0.4, 2.0)))
+            specs.append((f"{name} end rail", ((x0 + x1) * 0.5, gallery_end + 0.75, GALLERY_HEIGHT + PART_GAP),
+                          (x1 - x0, 0.6, 3.0)))
     specs.extend((
-        ("terrace left rail", (35.5, 160.0, GALLERY_HEIGHT + PART_GAP), (0.4, 23.6, 2.0)),
-        ("terrace right rail", (84.5, 160.0, GALLERY_HEIGHT + PART_GAP), (0.4, 23.6, 2.0)),
-        ("terrace back rail", (60.0, 172.5, GALLERY_HEIGHT + PART_GAP), (48.0, 0.4, 2.0)),
-        ("terrace front rail", (60.0, 147.5, GALLERY_HEIGHT + PART_GAP), (22.0, 0.4, 2.0)),
+        ("terrace left rail", (53.25, 240.0, GALLERY_HEIGHT + PART_GAP), (0.6, 35.4, 3.0)),
+        ("terrace right rail", (126.75, 240.0, GALLERY_HEIGHT + PART_GAP), (0.6, 35.4, 3.0)),
+        ("terrace back rail", (90.0, 258.75, GALLERY_HEIGHT + PART_GAP), (72.0, 0.6, 3.0)),
+        ("terrace front rail", (90.0, 221.25, GALLERY_HEIGHT + PART_GAP), (33.0, 0.6, 3.0)),
     ))
     return tuple(specs)
 
@@ -308,29 +308,29 @@ def build_scene(road_texture: dcg.Texture | None = None) -> tuple[Scene3D, Box3D
         if flags["BACK_WALL_ENABLED"]:
             for index, x in enumerate(WINDOW_CENTERS):
                 scene.add(Box3D(
-                    center=(x, 175.7, 8.0), size=(13.0, 0.2, 48.0), material=WALL_MATERIAL,
+                    center=(x, 263.55, 12.0), size=(19.5, 0.3, 72.0), material=WALL_MATERIAL,
                     face_materials=(None, None, moon_material if index == 0 else night_material, None, None, None),
                 ))
         if flags["LEFT_WALL_ENABLED"]:
             for y in SIDE_WINDOW_CENTERS:
                 scene.add(Box3D(
-                    center=(4.3, y, 8.0), size=(0.2, 13.0, 48.0), material=WALL_MATERIAL,
+                    center=(6.45, y, 12.0), size=(0.3, 19.5, 72.0), material=WALL_MATERIAL,
                     face_materials=(None, None, None, night_material, None, None),
                 ))
     if flags["PILLARS_ENABLED"]:
         for x, y in PILLAR_CENTERS:
-            scene.add(Box3D(center=(x, y, PART_GAP), size=(PILLAR_BASE_WIDTH, PILLAR_BASE_WIDTH, 2.0), material=TRIM_MATERIAL))
-            scene.add(Box3D(center=(x, y, 2.4), size=(PILLAR_SHAFT_WIDTH, PILLAR_SHAFT_WIDTH, PILLAR_HEIGHT), material=PILLAR_MATERIAL))
-            scene.add(Box3D(center=(x, y, 57.6), size=(PILLAR_BASE_WIDTH, PILLAR_BASE_WIDTH, 2.0), material=TRIM_MATERIAL))
+            scene.add(Box3D(center=(x, y, PART_GAP), size=(PILLAR_BASE_WIDTH, PILLAR_BASE_WIDTH, 3.0), material=TRIM_MATERIAL))
+            scene.add(Box3D(center=(x, y, 3.6), size=(PILLAR_SHAFT_WIDTH, PILLAR_SHAFT_WIDTH, PILLAR_HEIGHT), material=PILLAR_MATERIAL))
+            scene.add(Box3D(center=(x, y, 86.4), size=(PILLAR_BASE_WIDTH, PILLAR_BASE_WIDTH, 3.0), material=TRIM_MATERIAL))
     if flags["THRONE_ENABLED"]:
         base = GALLERY_HEIGHT if flags["ELEVATED_AREAS_ENABLED"] else 0.0
         if not flags["ELEVATED_AREAS_ENABLED"]:
-            scene.add(Box3D(center=(*STEP_CENTER, PART_GAP), size=(*STEP_SIZE, 1.5), material=DAIS_MATERIAL))
-        scene.add(Box3D(center=(*DAIS_CENTER, base + PART_GAP), size=(*DAIS_SIZE, 3.0), material=DAIS_MATERIAL))
-        scene.add(Box3D(center=(60.0, 159.0, base + 3.4), size=(8.0, 7.0, 3.0), material=THRONE_MATERIAL))
-        scene.add(Box3D(center=(60.0, 162.0, base + 6.6), size=(8.0, 1.0, 12.0), material=THRONE_MATERIAL))
-        for x in (55.4, 64.6):
-            scene.add(Box3D(center=(x, 159.0, base + 3.4), size=(0.8, 7.0, 6.0), material=TRIM_MATERIAL))
+            scene.add(Box3D(center=(*STEP_CENTER, PART_GAP), size=(*STEP_SIZE, 2.25), material=DAIS_MATERIAL))
+        scene.add(Box3D(center=(*DAIS_CENTER, base + PART_GAP), size=(*DAIS_SIZE, 4.5), material=DAIS_MATERIAL))
+        scene.add(Box3D(center=(90.0, 238.5, base + 5.1), size=(12.0, 10.5, 4.5), material=THRONE_MATERIAL))
+        scene.add(Box3D(center=(90.0, 243.0, base + 9.9), size=(12.0, 1.5, 18.0), material=THRONE_MATERIAL))
+        for x in (83.1, 96.9):
+            scene.add(Box3D(center=(x, 238.5, base + 5.1), size=(1.2, 10.5, 9.0), material=TRIM_MATERIAL))
     avatar = Box3D(
         center=(*AVATAR_START_XY, 0.0), size=(AVATAR_SIZE, AVATAR_SIZE, AVATAR_HEIGHT),
         material=AVATAR_MATERIAL,
