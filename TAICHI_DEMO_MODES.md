@@ -364,6 +364,12 @@ Run one at a time; close the current demo before starting another.
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 ```
 
+**Throne Room**
+
+```powershell
+.\.venv-taichi\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+```
+
 Eight is a maximum thread count, not a guarantee of higher performance.
 Unsupported work and fallbacks still run in Python; check the profiling panel
 for actual backend coverage and compare matched views before judging speed.

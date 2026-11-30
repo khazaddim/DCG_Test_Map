@@ -498,6 +498,28 @@ with the grid off and 127–141 ms with it on, within noise. A first version tha
 built the floor from grid-cell quads cost 428 ms at step 4 (224 ms at step 8)
 because of the extra floor triangles to sort, and was dropped.
 
+### Throne Room
+
+Run the [Throne Room launcher](Animation/ported_demos/throne_room_hot_reload_profiling.py):
+
+```powershell
+.\.venv\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py
+```
+
+The separate [reloadable world](Animation/ported_demos/throne_room_hot_reload_world.py)
+has a gridded stone encounter floor, dark central aisle, crown inlay, tall
+pillars and walls, a raised throne, and ornate night-sky window panels beside
+the throne. The windows are decorative textured panels, not see-through
+openings. Like other textured box faces, a partially clipped window falls back
+to a solid face; zoom out or adjust the camera to see the artwork. The front
+and right walls are hidden by default for visibility;
+wall, window, pillar, throne, and grid switches can be
+edited and applied with **Reload world**. Pillars and the raised dais block
+movement; the dais and its step are scenic, not walkable terrain. Profiling
+starts with the player and camera rotation target at the room center; camera
+following can move the target during play. Profiling output goes to gitignored
+`profiling-output\throne-room\`.
+
 ## Interactive town CPU profiling
 
 Run the [profiling town](Animation/ported_demos/town_hot_reload_profiling.py):

@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+from itertools import combinations
+from types import SimpleNamespace
+
+import dearcygui as dcg
+import pytest
+
+from Animation.draw_in_window_3d_framework import (
+    Box3D, Camera3D, CpuRenderer3D, GroundPlane3D, ImageMaterial, Line3D, LineRenderLayer, OverlapDepthSorter,
+)
+from Animation.draw_in_window_3d_framework.math3d import Viewport
+from Animation.draw_in_window_3d_framework.scene import FrameContext
+from Animation.ported_demos import throne_room_hot_reload_profiling as launcher
+from Animation.ported_demos import throne_room_hot_reload_world as room
+from Animation.ported_demos import town_hot_reload as host
+
+
+def bounds(box: Box3D) -> tuple[tuple[float, float], ...]:
+    x, y, z = box.center
+    width, depth, height = box.size
+    return ((x - width / 2, x + width / 2), (y - depth / 2, y + depth / 2), (z, z + height))
+
+
+def test_geometry_clearance_grid_and_starting_position() -> None:
+    scene, avatar = room.build_scene()
+    boxes = [obj for obj in scene.iter_visible() if isinstance(obj, Box3D)]
+    for first, second in combinations(boxes, 2):
+        assert any(
+            max(b_min - a_max, a_min - b_max) >= room.PART_GAP - 1e-7
+            for (a_min, a_max), (b_min, b_max) in zip(bounds(first), bounds(second))
+        ), (first.center, second.center)
+    floors = [obj for obj in scene.iter_visible() if isinstance(obj, GroundPlane3D)]
+    assert sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in (floor.bounds for floor in floors)) == room.WORLD_W * room.WORLD_H
+    assert all(not floor.material.line_occluder for floor in floors)
+    lines = [obj for obj in scene.iter_visible() if isinstance(obj, Line3D)]
+    assert all(line.render_layer is LineRenderLayer.UTILITY for line in lines)
+    assert {(line.start[0], line.end[0]) for line in lines if line.start[1] == 0 and line.end[1] == room.WORLD_H} == {
+        (x, x) for x in range(0, int(room.WORLD_W) + 1, int(room.GRID_STEP))
+    }
+    assert {(line.start[1], line.end[1]) for line in lines if line.start[0] == 0 and line.end[0] == room.WORLD_W} == {
+        (y, y) for y in range(0, int(room.WORLD_H) + 1, int(room.GRID_STEP))
+    }
+    assert room.build_collision_world().first_blocker(
+        room.AabbFootprint.from_center(*avatar.center[:2], room.AVATAR_SIZE, room.AVATAR_SIZE)
+    ) is None
+
+
+def test_feature_switches_keep_geometry_and_collisions_in_sync() -> None:
+    candidate = host.load_world_candidate(room)
+    candidate.PILLARS_ENABLED = candidate.THRONE_ENABLED = candidate.FLOOR_GRID_ENABLED = False
+    candidate.WINDOWS_ENABLED = False
+    candidate.RIGHT_WALL_ENABLED = candidate.FRONT_WALL_ENABLED = True
+    scene, _ = candidate.build_scene()
+    owners = {collider.owner for collider in candidate.build_collision_world().colliders}
+    assert owners == {"back wall", "left wall", "right wall", "front wall"}
+    assert len([obj for obj in scene.iter_visible() if isinstance(obj, Box3D)]) == 5
+    assert not candidate.effective_world_flags()["FLOOR_GRID_ENABLED"]
+    assert not any(
+        isinstance(obj, Line3D) and obj.color == candidate.FLOOR_GRID_COLOR
+        for obj in scene.iter_visible()
+    )
+    candidate.ROOM_ENABLED = False
+    assert not any(candidate.effective_world_flags().values())
+    assert not candidate.build_collision_world().colliders
+
+
+def test_world_bundle_reload_and_blockers() -> None:
+    context = dcg.Context()
+    prepared = host.build_world(context, room)
+    candidate = host.build_world(context, host.load_world_candidate(room))
+    assert candidate.scene is not prepared.scene
+    assert candidate.avatar is not prepared.avatar
+    assert candidate.flags == prepared.flags
+    for center, owner in ((room.PILLAR_CENTERS[0], "pillar 1"), (room.DAIS_CENTER, "throne dais")):
+        footprint = room.AabbFootprint.from_center(*center, room.AVATAR_SIZE, room.AVATAR_SIZE)
+        assert prepared.collisions.first_blocker(footprint).owner == owner
+        assert not prepared.collisions.resolve_movement(
+            footprint, x=center[0], y=center[1], settings=prepared.traversal,
+        ).accepted
+
+
+def test_wall_corners_and_widened_pillar_collisions() -> None:
+    scene, _ = room.build_scene()
+    boxes = [obj for obj in scene.iter_visible() if isinstance(obj, Box3D)]
+    wall_boxes = [next(obj for obj in boxes if obj.center[:2] == center) for _, _, center, _ in room.WALL_SPECS[:2]]
+    back, left = wall_boxes
+    assert bounds(back)[1][0] - bounds(left)[1][1] == pytest.approx(room.PART_GAP)
+    pillar = next(obj for obj in boxes if obj.center[:2] == room.PILLAR_CENTERS[0] and obj.center[2] == room.PART_GAP)
+    assert pillar.size[:2] == (14.0, 14.0)
+    x, y = room.PILLAR_CENTERS[0]
+    blocker = room.build_collision_world().first_blocker(room.AabbFootprint.from_center(x + 6.0, y, 1.0, 1.0))
+    assert blocker is not None and blocker.owner == "pillar 1"
+
+
+def test_night_windows_are_reloadable_and_follow_back_wall_switch() -> None:
+    context = dcg.Context()
+    prepared = host.build_world(context, room)
+    windows = [
+        obj for obj in prepared.scene.iter_visible()
+        if isinstance(obj, Box3D) and obj.face_materials and isinstance(obj.face_materials[2], ImageMaterial)
+    ]
+    assert {window.center[0] for window in windows} == set(room.WINDOW_CENTERS)
+    assert all(window.face_materials[2].texture is prepared.road_texture for window in windows)
+    assert prepared.road_texture is not None
+    candidate = host.load_world_candidate(room)
+    assert candidate.create_road_texture(context) is not prepared.road_texture
+    candidate.WINDOWS_ENABLED = False
+    assert not candidate.effective_world_flags()["WINDOWS_ENABLED"]
+    assert candidate.create_road_texture(context) is None
+    candidate.WINDOWS_ENABLED = True
+    candidate.BACK_WALL_ENABLED = False
+    assert not candidate.effective_world_flags()["WINDOWS_ENABLED"]
+    assert candidate.create_road_texture(context) is None
+    scene, _ = candidate.build_scene()
+    assert not any(isinstance(obj, Box3D) and obj.face_materials for obj in scene.iter_visible())
+
+    drawing = dcg.DrawingList(context)
+    try:
+        camera = Camera3D(target=(60.0, 140.0, 0.0), yaw_deg=180, pitch_deg=52, zoom=3.5)
+        stats = CpuRenderer3D().render(context, drawing, prepared.scene, camera, Viewport(900, 600))
+        assert not stats.cycle_detected
+        assert any(type(child).__name__ == "DrawImage" for child in drawing.children)
+    finally:
+        drawing.delete_item()
+
+
+def test_profiling_launcher_renders_and_reloads_world(monkeypatch: pytest.MonkeyPatch) -> None:
+    context = dcg.Context()
+    controller, panel = launcher.build_ui(context)
+    try:
+        assert controller.world_module is room
+        center = (room.WORLD_W / 2, room.WORLD_H / 2, 0.0)
+        assert controller.avatar.center == center
+        assert controller.viewport.camera.target == center
+        controller.set_yaw(SimpleNamespace(value=45.0))
+        assert controller.viewport.camera.target == center
+        stats = controller.viewport.render_now()
+        assert not stats.cycle_detected
+        original_scene = controller.viewport.scene
+        original_texture = controller.road_texture
+        generation = controller.scene_generation
+        candidate = host.load_world_candidate(room)
+        candidate.PILLARS_ENABLED = False
+        monkeypatch.setattr(host, "load_world_candidate", lambda _module: candidate)
+        controller.reload_world()
+        assert controller.scene_generation == generation + 1
+        assert controller.viewport.scene is not original_scene
+        assert controller.road_texture is not None and controller.road_texture is not original_texture
+        assert not controller.effective_flags["PILLARS_ENABLED"]
+        assert not any(collider.owner.startswith("pillar") for collider in controller.collisions.colliders)
+        assert not controller.viewport.render_now().cycle_detected
+    finally:
+        panel.shutdown()
+        controller.viewport.delete_item()
+
+
+@pytest.mark.parametrize("pitch", [0.0, 52.0, 78.0])
+@pytest.mark.parametrize("zoom", [3.5, 12.0])
+@pytest.mark.parametrize("target", [(60.0, 20.0), room.AVATAR_START_XY, (60.0, 140.0)])
+def test_camera_rotation_preserves_depth_constraints(pitch: float, zoom: float, target: tuple[float, float]) -> None:
+    context = dcg.Context()
+    scene, _ = room.build_scene(room.create_road_texture(context))
+    renderer = CpuRenderer3D()
+    sorter = OverlapDepthSorter()
+    for yaw in range(-180, 180, 30):
+        frame = FrameContext(
+            camera=Camera3D(target=(*target, 0.0), yaw_deg=yaw, pitch_deg=pitch, zoom=zoom),
+            viewport=Viewport(900, 600),
+        )
+        entries, _ = renderer.project_packets(renderer.collect_packets(scene, frame), frame)
+        result = sorter.sort(entries, frame)
+        assert not result.cycle_detected, (pitch, zoom, yaw, target)
+        candidates, _, _ = sorter.generate_candidates(entries)
+        edges = sorter.test_overlaps(entries, candidates, frame)
+        ranks = {entry.stable_index: index for index, entry in enumerate(result.entries)}
+        assert all(ranks[entries[far].stable_index] < ranks[entries[near].stable_index] for far, near in edges)
