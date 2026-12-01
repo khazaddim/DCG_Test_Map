@@ -305,72 +305,115 @@ to compare the terrain grid and roof edges with standalone occluded lines.
 Billboards retain Python projection. No Taichi speedup is claimed for this
 new workload.
 
-## Accelerating all stages on laptop
+## Accelerating demos on laptop
 
-These commands enable all three Taichi CPU stages with up to eight threads.
-Run one at a time; close the current demo before starting another.
+Choose either command for each demo. Taichi uses all three CPU stages with up
+to eight threads in `.venv-taichi`; Julia uses its full pipeline in the
+separate `.venv-julia`, with one thread by default. Run one at a time; close
+the current demo before starting another. See [Julia setup and results](JULIA_PIPELINE.md).
 
 **Town**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --julia-pipeline
 ```
 
 **Lakeside Hillside Town**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --julia-pipeline
 ```
 
 **Cave**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\cave_hot_reload_profiling.py --julia-pipeline
 ```
 
 **Complex Cave**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\complex_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\complex_cave_hot_reload_profiling.py --julia-pipeline
 ```
 
 **Trippy Cave**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\trippy_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\trippy_cave_hot_reload_profiling.py --julia-pipeline
 ```
 
 **Volcano Cave**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\volcano_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\volcano_cave_hot_reload_profiling.py --julia-pipeline
 ```
 
 **Frozen Temple**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\frozen_temple_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\frozen_temple_hot_reload_profiling.py --julia-pipeline
 ```
 
 **Organic Frozen Temple**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --julia-pipeline
+# Julia 8 threads
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --julia-pipeline --julia-threads 8
 ```
 
 **Wizard Room**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --julia-pipeline
+# Julia 8 threads
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --julia-pipeline --julia-threads 8
 ```
 
 **Throne Room**
 
 ```powershell
+# Taichi
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
+# Julia
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --julia-pipeline
+# Julia 8 threads
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --julia-pipeline --julia-threads 8
 ```
 
-Eight is a maximum thread count, not a guarantee of higher performance.
+Add `--julia-threads 8` to a Julia command to try eight threads instead;
+this is not necessarily faster, and Ctrl-C will not raise `KeyboardInterrupt`
+with multiple Julia threads, so close the window instead. Julia startup and
+first-frame compilation take a few seconds.
+
+Eight Taichi threads is a maximum thread count, not a guarantee of higher performance.
 Unsupported work and fallbacks still run in Python; check the profiling panel
 for actual backend coverage and compare matched views before judging speed.
 
