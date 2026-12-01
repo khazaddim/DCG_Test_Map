@@ -136,6 +136,26 @@ FLOATING_ISLAND_TREE_SPECS = (
     (-2.0, -8.0, 6.0, 10.0, 3.7),
     (4.0, -3.0, 5.0, 9.0, 3.3),
 )
+# Each extra island specifies center, top height, radius, depth, trees, and boulders.
+# Boulder entries are (offset_x, offset_y, (size_x, size_y), height).
+FLOATING_ISLAND_EXTRA_SPECS = (
+    (
+        (35.0, 35.0), 77.0, 13.0, 26.0,
+        ((-4.0, -3.0, 4.5, 7.0, 2.4), (4.0, 3.0, 4.0, 6.5, 2.0)),
+        ((3.0, -4.0, (1.7, 1.3), 3.1), (-4.0, 4.0, (1.4, 1.7), 2.4)),
+    ),
+    (
+        (38.0, 113.0), 120.0, 15.0, 35.0,
+        ((-5.0, -4.0, 4.5, 7.0, 2.5), (3.0, 4.0, 6.0, 9.0, 3.0),
+         (-5.0, 5.0, 3.5, 6.0, 2.0)),
+        ((4.0, -5.0, (2.5, 1.7), 3.5),),
+    ),
+    (
+        (130.0, 110.0), 90.0, 10.0, 24.0,
+        ((-3.0, 1.0, 4.0, 6.0, 2.2),),
+        ((3.0, 0.0, (2.0, 1.8), 3.0), (0.0, -5.0, (1.0, 1.2), 1.8)),
+    ),
+)
 AVATAR_START_XY = (126.0, 112.5)
 
 
@@ -337,13 +357,16 @@ def create_windmill_textures(context: dcg.Context) -> tuple[dcg.Texture, ...]:
     return _WINDMILL_TEXTURES
 
 
-def add_boulder(scene: Scene3D, center: tuple[float, float], size: tuple[float, float], height: float) -> None:
+def add_boulder(
+    scene: Scene3D, center: tuple[float, float], size: tuple[float, float], height: float,
+    *, base_z: float = 0.0,
+) -> None:
     size_x, size_y = size
     bottom_ring = tuple(
         (
             center[0] + size_x * radius_x * math.cos(angle),
             center[1] + size_y * radius_y * math.sin(angle),
-            0.1,
+            base_z + 0.1,
         )
         for angle, radius_x, radius_y in (
             (0.0, 1.00, 0.86),
@@ -360,7 +383,7 @@ def add_boulder(scene: Scene3D, center: tuple[float, float], size: tuple[float, 
         (
             center[0] + size_x * radius_x * math.cos(angle),
             center[1] + size_y * radius_y * math.sin(angle),
-            shoulder_height,
+            base_z + shoulder_height,
         )
         for (angle, radius_x, radius_y), shoulder_height in zip(
             (
@@ -376,7 +399,7 @@ def add_boulder(scene: Scene3D, center: tuple[float, float], size: tuple[float, 
             (height * 0.52, height * 0.64, height * 0.58, height * 0.70, height * 0.55, height * 0.62, height * 0.68, height * 0.57),
         )
     )
-    vertices = bottom_ring + shoulder_ring + ((center[0] + size_x * 0.12, center[1] - size_y * 0.08, height),)
+    vertices = bottom_ring + shoulder_ring + ((center[0] + size_x * 0.12, center[1] - size_y * 0.08, base_z + height),)
     triangles = []
     for index in range(8):
         next_index = (index + 1) % 8
@@ -437,6 +460,10 @@ def add_floating_island(
     taper_depth: float,
     ring_count: int,
     segments: int,
+    *,
+    tree_specs: tuple[tuple[float, float, float, float, float], ...] | None = None,
+    boulder_specs: tuple[tuple[float, float, tuple[float, float], float], ...] = (),
+    prop_z_offset: float = 0.0,
 ) -> None:
     """A rocky spire that tapers to a point below a grassy plateau, hovering above the town."""
     cx, cy = center
@@ -500,13 +527,20 @@ def add_floating_island(
         )
     )
 
-    for offset_x, offset_y, trunk_height, canopy_height, canopy_radius in FLOATING_ISLAND_TREE_SPECS:
+    if tree_specs is None:
+        tree_specs = FLOATING_ISLAND_TREE_SPECS
+    for offset_x, offset_y, trunk_height, canopy_height, canopy_radius in tree_specs:
         add_floating_island_tree(
             scene,
-            position=(cx + offset_x, cy + offset_y, top_z),
+            position=(cx + offset_x, cy + offset_y, top_z + prop_z_offset),
             trunk_height=trunk_height,
             canopy_height=canopy_height,
             canopy_radius=canopy_radius,
+        )
+    for offset_x, offset_y, size, height in boulder_specs:
+        add_boulder(
+            scene, center=(cx + offset_x, cy + offset_y), size=size, height=height,
+            base_z=top_z + prop_z_offset,
         )
 
 
@@ -826,6 +860,12 @@ def build_scene(road_texture: object | None = None) -> tuple[Scene3D, Box3D]:
             ring_count=FLOATING_ISLAND_RING_COUNT,
             segments=FLOATING_ISLAND_SEGMENTS,
         )
+        for center, top_z, radius, depth, trees, boulders in FLOATING_ISLAND_EXTRA_SPECS:
+            add_floating_island(
+                scene, center=center, top_z=top_z, top_radius=radius,
+                taper_depth=depth, ring_count=3, segments=12,
+                tree_specs=trees, boulder_specs=boulders, prop_z_offset=1.3,
+            )
 
     if FLAT_GRID_ENABLED:
         for coordinate in range(0, int(WORLD_W) + 1, GRID_STEP):
