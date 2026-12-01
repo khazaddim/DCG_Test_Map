@@ -319,6 +319,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --julia-pipeline
+# Julia 8 threads
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --julia-pipeline --julia-threads 8
 ```
 
 **Lakeside Hillside Town**
@@ -328,6 +330,9 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --julia-pipeline
+
+# Julia 8 threads
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --julia-pipeline  --julia-threads 8
 ```
 
 **Cave**
