@@ -18,7 +18,9 @@ from Animation.draw_in_window_3d_framework.profiling import (
     HISTORY_SIZE, RenderTelemetry, STAGES, summarize,
 )
 from Animation.draw_in_window_3d_framework.profiling_panel import ProfilingPanel
+from Animation.draw_in_window_3d_framework.scene import StageBackendStats
 from Animation.ported_demos.benchmark_pipeline import build_fixture
+from Animation.ported_demos.julia_pipeline_backend import reference_pipeline
 from Animation.ported_demos import town_hot_reload as host
 from Animation.ported_demos import town_hot_reload_profiling as profiling_host
 from Animation.ported_demos import open_room_hot_reload_world
@@ -108,6 +110,48 @@ def test_legacy_mesh_edge_mode_is_recorded_and_exported(viewport, tmp_path) -> N
     counters = json.loads((tmp_path / "edges.json").read_text())["samples"][-1]["counters"]
     assert counters["legacy_mesh_edges"] is True
     assert counters["styled_edge_lines"] == 0
+    panel.window.delete_item()
+
+
+class JuliaLabelledBackend:
+    """Runs the Python reference flow but reports Julia-style stats, so the panel can be checked without Julia."""
+
+    def run(self, renderer, packets, frame):
+        output = reference_pipeline(renderer, packets, frame)
+        return replace(output, projection_stats=StageBackendStats(
+            backend="julia", accelerated_count=len(packets), diagnostic="4 Julia thread(s)",
+            initialization_ns=2_000_000_000, first_use_ns=3_000_000_000,
+            packing_ns=1_500_000, kernel_ns=2_500_000, reconstruction_ns=4_000_000,
+        ))
+
+
+class FailingBackend:
+    def run(self, renderer, packets, frame):
+        raise RuntimeError("boom")
+
+
+def test_panel_and_export_describe_the_julia_pipeline(viewport, tmp_path) -> None:
+    viewport.renderer = CpuRenderer3D(OverlapDepthSorter(), pipeline_backend=JuliaLabelledBackend())
+    viewport.render_now()
+    panel = ProfilingPanel(viewport.context, viewport.telemetry, output_directory=tmp_path)
+    panel.refresh(now=0.0)
+    text = panel.counters.value
+    assert "Julia pipeline: 4 Julia thread(s)" in text
+    assert "pack 1.50 ms | Julia 2.50 ms | unpack 4.00 ms | init 2000 ms | first call 3000 ms (includes JIT)" in text
+    assert "Taichi" not in text
+    viewport.telemetry.export(tmp_path / "julia.json")
+    projection = json.loads((tmp_path / "julia.json").read_text())["samples"][-1]["counters"]["projection_stats"]
+    assert projection["backend"] == "julia"
+    assert projection["kernel_ns"] == 2_500_000
+    panel.window.delete_item()
+
+
+def test_panel_shows_why_the_julia_pipeline_was_disabled(viewport, tmp_path) -> None:
+    viewport.renderer = CpuRenderer3D(OverlapDepthSorter(), pipeline_backend=FailingBackend())
+    viewport.render_now()
+    panel = ProfilingPanel(viewport.context, viewport.telemetry, output_directory=tmp_path)
+    panel.refresh(now=0.0)
+    assert "Julia pipeline disabled, using Python: RuntimeError: boom" in panel.counters.value
     panel.window.delete_item()
 
 

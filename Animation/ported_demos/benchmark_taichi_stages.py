@@ -13,6 +13,7 @@ from statistics import median
 import subprocess
 import sys
 from time import perf_counter_ns
+from typing import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -113,6 +114,27 @@ def build_workloads() -> tuple[Workload, ...]:
             material, cull_back_face=False,
         ))
     workloads.append(Workload("clipping-16", clip_scene, clip_camera, clip_view))
+    return tuple(workloads)
+
+
+WORLD_CASES = ("throne-room", "town", "complex-cave", "volcano-cave")
+_WORLD_TEXTURE_CONTEXTS: list = []
+
+
+def build_world_workloads(names: Sequence[str] | None = None) -> tuple[Workload, ...]:
+    """Fixed views of ported worlds; opt-in through `--case` so default runs are unchanged."""
+    from Animation.ported_demos.julia_pipeline_parity import load_world
+
+    context = dcg.Context()
+    _WORLD_TEXTURE_CONTEXTS.append(context)  # world textures must outlive the workloads
+    workloads = []
+    for name in WORLD_CASES:
+        if names is not None and name not in names:
+            continue
+        scene, avatar = load_world(name.replace("-", "_"), context)
+        workloads.append(Workload(
+            name, scene, Camera3D(avatar.center, 37.0, 35.0, 1.0), Viewport(900.0, 600.0),
+        ))
     return tuple(workloads)
 
 
@@ -297,7 +319,7 @@ def main() -> None:
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--case", action="append", choices=(
-        "temple-default", "temple-wide", "sparse-100", "dense-128", "clipping-16",
+        "temple-default", "temple-wide", "sparse-100", "dense-128", "clipping-16", *WORLD_CASES,
     ))
     parser.add_argument("--mode", action="append", choices=tuple(mode.name for mode in modes))
     parser.add_argument("--output", type=Path, required=True)
@@ -310,6 +332,8 @@ def main() -> None:
         workload for workload in build_workloads()
         if args.case is None or workload.name in args.case
     )
+    if args.case is not None and any(case in WORLD_CASES for case in args.case):
+        selected_workloads += build_world_workloads(args.case)
     selected_modes = tuple(
         mode for mode in modes
         if args.mode is None or mode.name in args.mode

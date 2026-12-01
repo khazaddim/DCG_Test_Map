@@ -26,7 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 from Animation.draw_in_window_3d_framework import Camera3D, CpuRenderer3D, DrawInWindow3D, EdgeBandFollowController, OverlapDepthSorter
 from Animation.draw_in_window_3d_framework import Box3D, CollisionWorld, Scene3D, TerrainSurface, TraversalSettings
 from Animation.draw_in_window_3d_framework.profiling import RenderTelemetry
-from Animation.draw_in_window_3d_framework.renderer import ProjectionBackend
+from Animation.draw_in_window_3d_framework.renderer import PipelineBackend, ProjectionBackend
 from Animation.draw_in_window_3d_framework.scene import BroadPhaseBackend, ExactTestBackend
 
 
@@ -312,6 +312,7 @@ def build_ui(
     projection_backend: ProjectionBackend | None = None,
     reuse_camera_transforms: bool = True,
     legacy_mesh_edges: bool = False,
+    pipeline_backend: PipelineBackend | None = None,
 ) -> HotReloadTownController:
     selected_world = world if world_module is None else world_module
     prepared = build_world(context, selected_world)
@@ -334,6 +335,7 @@ def build_ui(
         reuse_camera_transforms=reuse_camera_transforms,
         projection_backend=projection_backend,
         legacy_mesh_edges=legacy_mesh_edges,
+        pipeline_backend=pipeline_backend,
     )
 
     with dcg.Window(

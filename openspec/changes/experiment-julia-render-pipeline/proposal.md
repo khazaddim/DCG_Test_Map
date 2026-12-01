@@ -41,12 +41,13 @@ stages beats selective Taichi acceleration.
   compares Python, Taichi 1/8 threads, and Julia 1/8 threads on the same worlds
   and cameras, with parity checks.
 - **Environment.** Use a separate `.venv-julia` with Python 3.14 and a pinned
-  Julia project environment. The current machine has Julia 1.13.4 installed;
-  its Python 3.14 venv with DearCyGui 0.1.8, NumPy, and juliacall 0.9.37 passes
-  1-thread and 8-thread Python/Julia array round trips. juliacall 0.9.37
-  declares Julia 1.10.3–1.11 support, so 1.13.4 is outside that range. Use a
-  supported Julia version for benchmark evidence, or explicitly validate and
-  report the compatibility limitation. Document setup for other machines.
+  Julia project environment. The machine has Julia 1.13.4 installed, and its
+  Python 3.14 venv has DearCyGui 0.1.8, NumPy, and juliacall 0.9.37. juliapkg
+  requires Julia 1.10.3–1.11 for this Python (juliacall's lower bound, plus an
+  `OpenSSL_jll` upper bound), so 1.13.4 is outside the range. Evidence was
+  collected on both 1.13.4 and an in-range Julia 1.11.9, with matching
+  parity and speedups. Setup for other machines is documented in
+  `JULIA_PIPELINE.md`.
 
 ## Capabilities
 
@@ -63,8 +64,9 @@ None. The Python and Taichi paths are unchanged and remain the defaults.
 
 ## Impact
 
-- New `julia/DcgRenderPipeline/` (`Project.toml`, `Manifest.toml`, `src/`, and
-  Julia tests).
+- New `julia/DcgRenderPipeline/` (`Project.toml`, `Manifest.toml`, `src/`). Its
+  parity tests are Python tests (`tests/test_julia_render_pipeline.py`) because
+  the reference is the Python renderer; there is no separate Julia test suite.
 - New Python adapter `Animation/ported_demos/julia_pipeline_backend.py` and a
   small hook in `Animation/draw_in_window_3d_framework/renderer.py`, so a full
   pipeline backend can replace projection through line-occlusion preparation.

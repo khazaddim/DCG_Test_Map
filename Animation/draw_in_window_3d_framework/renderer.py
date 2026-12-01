@@ -27,6 +27,7 @@ from .scene import (
     RenderStats,
     Scene3D,
     SolidMaterial,
+    SortStats,
     StageBackendStats,
     WorldRenderPacket,
 )
@@ -54,6 +55,32 @@ class PersistentOverlayState:
 class PreparedDrawEntry:
     entry: ProjectedRenderEntry
     line_segments: tuple[tuple[Vec2, Vec2], ...] = ()
+
+
+@dataclass(frozen=True)
+class PipelineOutput:
+    """Result of a full-pipeline backend: everything `emit_entries` needs, already ordered."""
+
+    prepared: tuple[PreparedDrawEntry, ...]
+    overlay_entries: tuple[ProjectedRenderEntry, ...]
+    clipped_count: int
+    projected_count: int
+    cycle_detected: bool
+    sort_stats: SortStats | None
+    projection_stats: StageBackendStats
+    # Entries carry only the edge segments they own, so these come from the backend.
+    styled_edge_segments: int
+    styled_edge_lines: int
+    # Backend-reported time inside the call, by profiling stage, carved out of projection_clipping.
+    stage_durations_ns: dict[str, int]
+
+
+class PipelineBackend(Protocol):
+    def run(
+        self, renderer: CpuRenderer3D, packets: Sequence[WorldRenderPacket], frame: FrameContext,
+    ) -> PipelineOutput | None:
+        """Project, sort and occlude `packets`; return None when the configuration is unsupported."""
+        ...
 
 
 def clear_drawing_list(layer: dcg.DrawingList) -> None:
@@ -202,10 +229,14 @@ class CpuRenderer3D:
         self, sorter: RenderSorter | None = None, *, reuse_camera_transforms: bool = True,
         projection_backend: ProjectionBackend | None = None,
         legacy_mesh_edges: bool = False,
+        pipeline_backend: PipelineBackend | None = None,
     ) -> None:
         self.sorter = sorter or OverlapDepthSorter()
         self.reuse_camera_transforms = reuse_camera_transforms
         self.projection_backend = projection_backend
+        # Replaces projection, sorting and line occlusion as one unit; the Python path is the fallback.
+        self.pipeline_backend = pipeline_backend
+        self.pipeline_fallback_reason = ""
         # Draw face-attached/styled mesh edges as standalone occluded world lines, for comparison.
         self.legacy_mesh_edges = legacy_mesh_edges
         self.last_projection_stats = StageBackendStats()
@@ -228,9 +259,17 @@ class CpuRenderer3D:
         frame = FrameContext(camera=camera, viewport=viewport)
         if measurements is None:
             packets = self.collect_packets(scene, frame)
-            entries, clipped_count = self.project_packets(packets, frame)
         else:
             packets = measurements.measure("scene_collection", self.collect_packets, scene, frame)
+        if self.pipeline_backend is not None:
+            piped = self._render_with_pipeline(
+                context, target, scene, frame, packets, persistent_overlay_target, measurements,
+            )
+            if piped is not None:
+                return piped
+        if measurements is None:
+            entries, clipped_count = self.project_packets(packets, frame)
+        else:
             entries, clipped_count = measurements.measure("projection_clipping", self.project_packets, packets, frame)
         overlay_entries: list[ProjectedRenderEntry] = []
         background_entries: list[ProjectedRenderEntry] = []
@@ -288,6 +327,64 @@ class CpuRenderer3D:
             projection_stats=self.last_projection_stats,
             styled_edge_segments=self.last_styled_edge_segments,
             styled_edge_lines=self.last_styled_edge_lines,
+            legacy_mesh_edges=self.legacy_mesh_edges,
+        )
+
+    def _render_with_pipeline(
+        self,
+        context: dcg.Context,
+        target: dcg.DrawingList,
+        scene: Scene3D,
+        frame: FrameContext,
+        packets: tuple[WorldRenderPacket, ...],
+        persistent_overlay_target: dcg.DrawingList | None,
+        measurements: StageMeasurements | None,
+    ) -> RenderStats | None:
+        """Render through `pipeline_backend`; None means this frame must use the Python path."""
+        backend = self.pipeline_backend
+        assert backend is not None
+
+        def run() -> PipelineOutput | None:
+            try:
+                return backend.run(self, packets, frame)
+            except Exception as error:  # A broken backend must not take rendering down with it.
+                self.pipeline_fallback_reason = f"{type(error).__name__}: {error}"
+                self.pipeline_backend = None
+                return None
+
+        if measurements is None:
+            output = run()
+        else:
+            output = measurements.measure("projection_clipping", run)
+            if output is not None:
+                for stage, nanoseconds in output.stage_durations_ns.items():
+                    measurements.reassign("projection_clipping", stage, nanoseconds)
+        if output is None:
+            return None
+        if measurements is None:
+            emitted_count = self.emit_entries(
+                context, target, scene, frame, output.prepared,
+                persistent_overlay_target, output.overlay_entries,
+            )
+        else:
+            emitted_count = measurements.measure(
+                "node_creation", self.emit_entries, context, target, scene, frame, output.prepared,
+                persistent_overlay_target, output.overlay_entries,
+            )
+        self.last_projection_stats = output.projection_stats
+        self.last_styled_edge_segments = output.styled_edge_segments
+        self.last_styled_edge_lines = output.styled_edge_lines
+        return RenderStats(
+            packet_count=len(packets),
+            clipped_count=output.clipped_count,
+            projected_count=output.projected_count,
+            emitted_count=emitted_count,
+            cycle_detected=output.cycle_detected,
+            sort_stats=output.sort_stats,
+            reuse_camera_transforms=self.reuse_camera_transforms,
+            projection_stats=output.projection_stats,
+            styled_edge_segments=output.styled_edge_segments,
+            styled_edge_lines=output.styled_edge_lines,
             legacy_mesh_edges=self.legacy_mesh_edges,
         )
 
@@ -384,6 +481,10 @@ class CpuRenderer3D:
         if self.projection_backend is None:
             self.last_projection_stats = StageBackendStats(
                 backend="python", python_count=len(packets),
+                diagnostic=(
+                    f"Julia pipeline disabled, using Python: {self.pipeline_fallback_reason}"
+                    if self.pipeline_fallback_reason else ""
+                ),
             )
         else:
             accelerated_count = (

@@ -57,6 +57,14 @@ class StageMeasurements:
         self._failed = False
         return result
 
+    def reassign(self, source: str, target: str, nanoseconds: int) -> None:
+        """Move time already measured in `source` to `target`; the total is unchanged."""
+        if source not in self.durations_ns or target not in self.durations_ns:
+            raise ValueError(f"Unknown pipeline stage: {source} or {target}")
+        moved = max(0, min(int(nanoseconds), self.durations_ns[source]))
+        self.durations_ns[source] -= moved
+        self.durations_ns[target] += moved
+
     def finish(self) -> dict[str, int]:
         if self._active:
             raise RuntimeError("Cannot finish inside a timing region")

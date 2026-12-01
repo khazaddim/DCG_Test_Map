@@ -163,6 +163,7 @@ class ProfilingPanel:
             counts = sample["counters"]
             sort = counts["sort_stats"] or {}
             projection = counts.get("projection_stats", {})
+            julia = projection.get("backend") == "julia"
             self.counters.value = (
                 f"Strategy: {sample['strategy']} | packets {counts['packet_count']} | "
                 f"projected {counts['projected_count']} | emitted {counts['emitted_count']}\n"
@@ -170,28 +171,45 @@ class ProfilingPanel:
                 f"exact {sort.get('exact_test_count', 0)} | skipped {sort.get('skipped_pair_count', 0)} | "
                 f"edges {sort.get('accepted_edge_count', 0)} | "
                 f"cycle {counts['cycle_detected']}\n"
-                f"Exact backend: {sort.get('exact_backend', 'python')} | "
-                f"Taichi pairs {sort.get('taichi_pair_count', 0)} | "
-                f"Python pairs {sort.get('python_pair_count', 0)} | "
-                f"fallback pairs {sort.get('fallback_pair_count', 0)} | "
-                f"camera transform reuse {'on' if counts['reuse_camera_transforms'] else 'off'}\n"
-                f"init {sort.get('backend_initialization_ns', 0) / 1e6:.2f} ms | "
-                f"first use {sort.get('backend_first_use_ns', 0) / 1e6:.2f} ms"
             )
+            if julia:
+                self.counters.value += (
+                    f"Julia pipeline: {projection.get('diagnostic', '')} | "
+                    f"Julia packets {projection.get('accelerated_count', 0)} | "
+                    f"Python packets {projection.get('python_count', 0)}\n"
+                    f"pack {projection.get('packing_ns', 0) / 1e6:.2f} ms | "
+                    f"Julia {projection.get('kernel_ns', 0) / 1e6:.2f} ms | "
+                    f"unpack {projection.get('reconstruction_ns', 0) / 1e6:.2f} ms | "
+                    f"init {projection.get('initialization_ns', 0) / 1e6:.0f} ms | "
+                    f"first call {projection.get('first_use_ns', 0) / 1e6:.0f} ms (includes JIT)"
+                )
+            else:
+                self.counters.value += (
+                    f"Exact backend: {sort.get('exact_backend', 'python')} | "
+                    f"Taichi pairs {sort.get('taichi_pair_count', 0)} | "
+                    f"Python pairs {sort.get('python_pair_count', 0)} | "
+                    f"fallback pairs {sort.get('fallback_pair_count', 0)} | "
+                    f"camera transform reuse {'on' if counts['reuse_camera_transforms'] else 'off'}\n"
+                    f"init {sort.get('backend_initialization_ns', 0) / 1e6:.2f} ms | "
+                    f"first use {sort.get('backend_first_use_ns', 0) / 1e6:.2f} ms"
+                )
             self.counters.value += (
                 f"\nMesh edges: {'legacy world lines' if counts.get('legacy_mesh_edges') else 'face-attached'} | "
                 f"styled segments {counts.get('styled_edge_segments', 0)} | "
                 f"styled lines {counts.get('styled_edge_lines', 0)}"
-                f"\nProjection backend: {projection.get('backend', 'python')} | "
-                f"Taichi polygons {projection.get('accelerated_count', 0)} | "
-                f"Python packets {projection.get('python_count', 0)} | "
-                f"fallback polygons {projection.get('fallback_count', 0)} | "
-                f"init {projection.get('initialization_ns', 0) / 1e6:.2f} ms | "
-                f"first use {projection.get('first_use_ns', 0) / 1e6:.2f} ms"
             )
-            if projection.get("diagnostic"):
+            if not julia:
+                self.counters.value += (
+                    f"\nProjection backend: {projection.get('backend', 'python')} | "
+                    f"Taichi polygons {projection.get('accelerated_count', 0)} | "
+                    f"Python packets {projection.get('python_count', 0)} | "
+                    f"fallback polygons {projection.get('fallback_count', 0)} | "
+                    f"init {projection.get('initialization_ns', 0) / 1e6:.2f} ms | "
+                    f"first use {projection.get('first_use_ns', 0) / 1e6:.2f} ms"
+                )
+            if projection.get("diagnostic") and not julia:
                 self.counters.value += "\n" + projection["diagnostic"]
-            if sort.get("broad_phase_backend", "python") != "python" or sort.get("broad_phase_diagnostic"):
+            if not julia and (sort.get("broad_phase_backend", "python") != "python" or sort.get("broad_phase_diagnostic")):
                 self.counters.value += (
                     f"\nBroad phase backend: {sort.get('broad_phase_backend', 'python')} | "
                     f"Taichi candidates {sort.get('broad_phase_taichi_count', 0)} | "

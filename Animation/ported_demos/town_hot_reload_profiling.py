@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import traceback
 from types import ModuleType
-from typing import Sequence
+from typing import TYPE_CHECKING, Sequence
 
 import dearcygui as dcg
 
@@ -18,8 +18,11 @@ if str(REPO_ROOT) not in sys.path:
 from Animation.draw_in_window_3d_framework.profiling import RenderTelemetry
 from Animation.draw_in_window_3d_framework.profiling_panel import ProfilingPanel
 from Animation.draw_in_window_3d_framework.scene import BroadPhaseBackend, ExactTestBackend
-from Animation.draw_in_window_3d_framework.renderer import ProjectionBackend
+from Animation.draw_in_window_3d_framework.renderer import PipelineBackend, ProjectionBackend
 from Animation.ported_demos import town_hot_reload as host
+
+if TYPE_CHECKING:
+    from Animation.ported_demos.julia_pipeline_backend import JuliaRenderPipeline
 
 USE_SWEEP_AND_PRUNE = host.USE_SWEEP_AND_PRUNE
 
@@ -53,6 +56,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="maximum Taichi CPU threads (requires a Taichi CPU stage; default: 1)",
     )
     parser.add_argument(
+        "--julia-pipeline",
+        action="store_true",
+        help="opt in to the experimental Julia pipeline (projection, ordering, line occlusion); "
+             "needs Julia and the .venv-julia environment, not .venv-taichi",
+    )
+    parser.add_argument(
+        "--julia-threads",
+        type=int,
+        help="Julia threads (requires --julia-pipeline; default: 1)",
+    )
+    parser.add_argument(
         "--no-reuse-camera-transforms",
         action="store_true",
         help="use repeated world-to-camera transforms for projection comparison",
@@ -75,7 +89,40 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error("--taichi-cpu-threads cannot be combined with --taichi-vulkan-float32")
         if args.taichi_cpu_threads < 1:
             parser.error("--taichi-cpu-threads must be positive")
+    if args.julia_threads is not None:
+        if not args.julia_pipeline:
+            parser.error("--julia-threads requires --julia-pipeline")
+        if args.julia_threads < 1:
+            parser.error("--julia-threads must be positive")
+    if args.julia_pipeline:
+        if cpu_stage_selected or args.taichi_vulkan_float32 or args.taichi_cpu_threads is not None:
+            parser.error("--julia-pipeline cannot be combined with Taichi options; each runs in its own environment")
+        if args.no_reuse_camera_transforms:
+            parser.error("--no-reuse-camera-transforms has no effect with --julia-pipeline")
     return args
+
+
+def create_julia_pipeline(threads: int) -> JuliaRenderPipeline:
+    """Start the Julia backend, turning any startup failure into a short message instead of a traceback."""
+    from Animation.ported_demos.julia_pipeline_backend import JuliaRenderPipeline, JuliaUnavailableError
+
+    try:
+        backend = JuliaRenderPipeline(threads=threads)
+    except JuliaUnavailableError as error:
+        raise SystemExit(f"Cannot start the Julia pipeline: {error}") from error
+    print(
+        f"Julia {backend.julia_version} started with {backend.thread_count} thread(s) "
+        f"in {backend.initialization_ns / 1e9:.1f} s; the first frame also pays JIT compilation."
+    )
+    if backend.compatibility_warning:
+        print(f"Warning: {backend.compatibility_warning}", file=sys.stderr)
+    if backend.thread_count > 1:
+        print(
+            "Warning: multithreaded Julia needs JuliaCall signal handling, so Ctrl-C will not raise "
+            "KeyboardInterrupt in this process; close the window to exit.",
+            file=sys.stderr,
+        )
+    return backend
 
 
 def build_ui(
@@ -86,11 +133,13 @@ def build_ui(
     projection_backend: ProjectionBackend | None = None,
     reuse_camera_transforms: bool = True,
     legacy_mesh_edges: bool = False,
+    pipeline_backend: PipelineBackend | None = None,
 ) -> tuple[host.HotReloadTownController, ProfilingPanel]:
     telemetry = RenderTelemetry(enabled=any((
         exact_test_backend is not None,
         broad_phase_backend is not None,
         projection_backend is not None,
+        pipeline_backend is not None,
     )))
     controller = host.build_ui(
         context, telemetry=telemetry, use_sweep_and_prune=USE_SWEEP_AND_PRUNE,
@@ -98,6 +147,7 @@ def build_ui(
         broad_phase_backend=broad_phase_backend, projection_backend=projection_backend,
         reuse_camera_transforms=reuse_camera_transforms,
         legacy_mesh_edges=legacy_mesh_edges,
+        pipeline_backend=pipeline_backend,
     )
     panel = ProfilingPanel(
         context, telemetry, output_directory=output_directory,
@@ -115,6 +165,10 @@ def main(
     argv: Sequence[str] | None = None,
 ) -> None:
     args = parse_args(argv)
+    pipeline_backend = None
+    if args.julia_pipeline:
+        pipeline_backend = create_julia_pipeline(args.julia_threads or 1)
+        title += f" - Julia pipeline ({pipeline_backend.thread_count} thread(s))"
     cpu_threads = args.taichi_cpu_threads if args.taichi_cpu_threads is not None else 1
     cpu_stages_selected = (
         args.taichi_exact_tests or args.taichi_projection or args.taichi_broad_phase
@@ -182,6 +236,7 @@ def main(
         broad_phase_backend=broad_phase_backend,
         reuse_camera_transforms=not args.no_reuse_camera_transforms,
         legacy_mesh_edges=args.legacy_mesh_edges,
+        pipeline_backend=pipeline_backend,
     )
     try:
         while context.running:

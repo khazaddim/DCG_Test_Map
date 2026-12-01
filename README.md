@@ -241,6 +241,32 @@ change: their remaining line-occlusion cost comes from free-standing `Line3D`s
 still be half-covered by a *different* object drawn later at the same screen
 position, such as a road lying on the hill, as with material outlines.
 
+## Optional Julia render pipeline (experimental)
+
+An opt-in backend runs projection, clipping, broad phase, exact tests, ordering,
+line occlusion, and styled-edge ownership in one Julia call per rebuild, and
+draws with the existing Python code. Output matched the Python renderer exactly in
+every parity test and benchmark run. It needs Julia and its own `.venv-julia`
+(Python 3.14); the Taichi environment (`.venv-taichi`, Python 3.11) cannot run it,
+and the two backends are benchmarked in separate processes.
+
+```powershell
+py -3.14 -m venv .venv-julia
+.\.venv-julia\Scripts\python.exe -m pip install dearcygui==0.1.8 numpy juliacall
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --julia-pipeline
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --julia-pipeline --julia-threads 8
+```
+
+`--julia-pipeline` cannot be combined with any `--taichi-*` option or with
+`--no-reuse-camera-transforms`, and `--julia-threads` requires it. Julia's thread
+count is fixed per process. Startup takes a few seconds, the first launch also
+resolves Julia packages over the network, and the first frame includes Julia
+compilation. juliapkg supports Julia 1.10.3–1.11 here; other versions (1.13.4
+was also tested) print a warning at launch. If Julia is missing the launcher exits
+with a message; if the backend fails mid-run, rendering falls back to Python and
+the panel says why. See [JULIA_PIPELINE.md](JULIA_PIPELINE.md) for setup,
+benchmark commands, and results.
+
 ## Interactive cave CPU profiling
 
 Run the [cave profiling example](Animation/ported_demos/cave_hot_reload_profiling.py):
