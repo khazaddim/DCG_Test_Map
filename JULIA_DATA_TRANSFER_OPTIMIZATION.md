@@ -1,8 +1,9 @@
 # Julia pipeline: data-transfer optimization opportunities
 
-This note describes possible follow-up experiments, **not implemented optimizations**.
-The goal is to reduce warm, end-to-end rebuild time without changing what the town
-renderer draws. Prioritize measurements and parity over avoiding copies at any cost.
+This note describes follow-up experiments to reduce warm, end-to-end rebuild time
+without changing what the town renderer draws. An opt-in static input cache is
+now available; the other approaches below remain proposals. Prioritize
+measurements and parity over avoiding copies at any cost.
 
 ## Current path and evidence
 
@@ -43,6 +44,10 @@ Python-to-Julia call overhead. Details and other workloads are in
 [JULIA_PIPELINE.md](JULIA_PIPELINE.md#where-the-time-goes).
 
 ## 1. Cache static geometry and packed input
+
+An experimental implementation is available with `--julia-static-cache`; see
+[the launch and benchmark commands](JULIA_PIPELINE.md#commands). The sketch
+below explains the broader design considerations, not its literal API.
 
 **Hypothesis:** Most town geometry does not change when the camera rotates.
 Avoiding repeated packet construction and packing for that subset may save

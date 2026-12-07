@@ -22,6 +22,7 @@ if str(REPO_ROOT) not in sys.path:
 import dearcygui as dcg
 
 from Animation.draw_in_window_3d_framework import (
+    Box3D,
     Camera3D,
     CpuRenderer3D,
     FrameContext,
@@ -42,6 +43,7 @@ class Workload:
     scene: Scene3D
     camera: Camera3D
     viewport: Viewport
+    avatar: Box3D | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,7 @@ def build_workloads() -> tuple[Workload, ...]:
             name, scene,
             Camera3D(avatar.center, 0.0, 52.0, zoom),
             Viewport(900.0, 600.0),
+            avatar,
         ))
 
     sparse = build_fixture(100, include_lines=False)
@@ -117,7 +120,7 @@ def build_workloads() -> tuple[Workload, ...]:
     return tuple(workloads)
 
 
-WORLD_CASES = ("throne-room", "town", "complex-cave", "volcano-cave")
+WORLD_CASES = ("throne-room", "town", "hillside-town", "complex-cave", "volcano-cave")
 _WORLD_TEXTURE_CONTEXTS: list = []
 
 
@@ -134,6 +137,7 @@ def build_world_workloads(names: Sequence[str] | None = None) -> tuple[Workload,
         scene, avatar = load_world(name.replace("-", "_"), context)
         workloads.append(Workload(
             name, scene, Camera3D(avatar.center, 37.0, 35.0, 1.0), Viewport(900.0, 600.0),
+            avatar,
         ))
     return tuple(workloads)
 

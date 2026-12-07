@@ -119,6 +119,43 @@ def test_styled_edge_worlds_report_owned_segments(backend, context) -> None:
     assert actual.styled_edge_lines == expected.styled_edge_lines
 
 
+def test_static_cache_matches_uncached_pipeline_during_motion(context) -> None:
+    try:
+        backend = JuliaRenderPipeline(threads=1, cache_static=True)
+    except JuliaUnavailableError as error:
+        pytest.fail(f"Julia is required for cache parity: {error}")
+    scene = build_mixed_scene(context)
+    renderer = CpuRenderer3D(OverlapDepthSorter(), pipeline_backend=backend)
+    box = next(item for item in scene.iter_visible() if type(item).__name__ == "Box3D")
+    for step, (yaw, near) in enumerate(((33.0, 1.0), (33.0, 1.0), (80.0, 1.0), (80.0, 1.0), (147.0, 400.0))):
+        if step >= 2:
+            box.center = (box.center[0] + 1.0, *box.center[1:])
+        frame = FrameContext(Camera3D((0.0, 0.0, 20.0), yaw, 35.0, 1.0, near_plane=near), Viewport(900.0, 600.0))
+        packets = renderer.collect_packets(scene, frame)
+        reference_renderer = CpuRenderer3D(OverlapDepthSorter())
+        expected = reference_pipeline(reference_renderer, reference_renderer.collect_packets(scene, frame), frame)
+        actual = backend.run(renderer, packets, frame)
+        assert actual is not None
+        assert compare_outputs(expected, actual, check_camera_points=False) == []
+
+
+def test_static_cache_matches_styled_edge_world_during_motion(context) -> None:
+    try:
+        backend = JuliaRenderPipeline(threads=1, cache_static=True)
+    except JuliaUnavailableError as error:
+        pytest.fail(f"Julia is required for cache parity: {error}")
+    scene, avatar = load_world("town", context)
+    renderer = CpuRenderer3D(OverlapDepthSorter(), pipeline_backend=backend)
+    reference_renderer = CpuRenderer3D(OverlapDepthSorter())
+    for yaw in (37.0, 42.0, 47.0):
+        avatar.center = (avatar.center[0] + 1.0, *avatar.center[1:])
+        frame = FrameContext(Camera3D(avatar.center, yaw, 35.0, 1.0), Viewport(900.0, 600.0))
+        expected = reference_pipeline(reference_renderer, reference_renderer.collect_packets(scene, frame), frame)
+        actual = backend.run(renderer, renderer.collect_packets(scene, frame), frame)
+        assert actual is not None
+        assert compare_outputs(expected, actual, check_camera_points=False) == []
+        assert actual.styled_edge_segments == expected.styled_edge_segments
+
 def build_fuzz_scene(seed: int, count: int = 240) -> Scene3D:
     """Seeded polygons and lines that stress clipping, touching/coplanar overlaps and degenerate geometry."""
     rng = random.Random(seed)

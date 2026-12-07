@@ -11,11 +11,16 @@ import numpy as np
 import pytest
 
 from Animation.draw_in_window_3d_framework import (
+    Box3D,
     Camera3D,
     CpuRenderer3D,
     FrameContext,
+    MeshEdgeStyle,
     OverlapDepthSorter,
+    Scene3D,
+    SolidMaterial,
     StageMeasurements,
+    TriangleMesh3D,
     Viewport,
 )
 from Animation.draw_in_window_3d_framework.renderer import PipelineOutput
@@ -35,6 +40,7 @@ from Animation.ported_demos.julia_pipeline_parity import (
     drawing_signature,
     load_world,
 )
+from Animation.ported_demos.julia_static_cache import StaticPacketCache
 
 CAMERAS = ((0.0, 52.0, 1.0), (147.0, 35.0, 2.0), (300.0, 62.0, 0.5))
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +93,92 @@ def mixed_scene(context):
 def town(context):
     return load_world("town", context)
 
+
+def test_static_packet_cache_reuses_and_invalidates_objects(context):
+    mixed_scene = build_mixed_scene(context)
+    cache = StaticPacketCache()
+    frame = FrameContext(Camera3D((0.0, 0.0, 20.0), 0.0, 52.0, 1.0), Viewport(900.0, 600.0))
+    first = cache.collect(mixed_scene, frame)
+    first_mask = cache.static_mask
+    second = cache.collect(mixed_scene, replace(frame, camera=replace(frame.camera, yaw_deg=90.0)))
+    assert any(first_mask) and not all(first_mask)
+    assert all(first[i] is second[i] for i, static in enumerate(first_mask) if static)
+    assert any(first[i] != second[i] for i, static in enumerate(first_mask) if not static)
+
+    box = next(item for item in mixed_scene.iter_visible() if type(item).__name__ == "Box3D")
+    box.center = (box.center[0] + 1.0, *box.center[1:])
+    changed = cache.collect(mixed_scene, frame)
+    expected = CpuRenderer3D().collect_packets(mixed_scene, frame)
+    assert changed == expected
+
+
+def test_static_packing_reuses_buffers_and_updates_dynamic_packets(context, monkeypatch):
+    monkeypatch.setattr(julia_pipeline_backend.JuliaRenderPipeline, "_initialize", lambda self: None)
+    backend = julia_pipeline_backend.JuliaRenderPipeline(cache_static=True)
+    renderer = CpuRenderer3D(pipeline_backend=backend)
+    scene = build_mixed_scene(context)
+    frame = FrameContext(Camera3D((0.0, 0.0, 20.0), 33.0, 35.0, 1.0), Viewport(900.0, 600.0))
+
+    def pack():
+        packets = renderer.collect_packets(scene, frame)
+        cached = backend._pack(renderer, packets, frame)
+        fresh = FramePacker().pack(renderer, packets, frame)
+        for name in ("frame", "pkt_i", "pkt_f", "verts", "edges", "pre_screen"):
+            np.testing.assert_array_equal(getattr(cached, name), getattr(fresh, name))
+        assert cached.python_entries == fresh.python_entries
+        assert cached.edge_meta == fresh.edge_meta
+        assert cached.key_count == fresh.key_count
+        return cached
+
+    first = pack()
+    assert pack() is first
+    box = next(item for item in scene.iter_visible() if type(item).__name__ == "Box3D")
+    box.center = (box.center[0] + 1.0, *box.center[1:])
+    moved = pack()
+    box.center = (box.center[0] + 1.0, *box.center[1:])
+    assert pack() is moved
+    frame = replace(frame, camera=replace(frame.camera, yaw_deg=147.0))
+    pack()
+
+
+def test_static_cache_tracks_direct_changes_visibility_and_scene_replacement():
+    cache = StaticPacketCache()
+    frame = FrameContext(Camera3D((0.0, 0.0, 0.0), 0.0, 52.0, 1.0), Viewport(900.0, 600.0))
+    scene = Scene3D()
+    box = Box3D(center=(0.0, 0.0, 0.0), size=(5.0, 5.0, 5.0), material=SolidMaterial(fill=(1, 2, 3)))
+    handle = scene.add(box)
+    first = cache.collect(scene, frame)
+    assert cache.collect(scene, frame)[0] is first[0]
+    box.material = SolidMaterial(fill=(4, 5, 6))
+    assert cache.collect(scene, frame) == CpuRenderer3D().collect_packets(scene, frame)
+    box.visible = False
+    assert cache.collect(scene, frame) == ()
+    box.visible = True
+    assert cache.collect(scene, frame) == CpuRenderer3D().collect_packets(scene, frame)
+    scene.remove(handle)
+    assert cache.collect(scene, frame) == ()
+    replacement = Scene3D()
+    replacement.add(box)
+    assert cache.collect(replacement, frame) == CpuRenderer3D().collect_packets(replacement, frame)
+
+
+def test_static_cache_detects_in_place_mesh_edge_style_change():
+    cache = StaticPacketCache()
+    frame = FrameContext(Camera3D((0.0, 0.0, 0.0), 0.0, 52.0, 1.0), Viewport(900.0, 600.0))
+    scene = Scene3D()
+    mesh = TriangleMesh3D(
+        vertices=((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0)),
+        triangles=((0, 1, 2),), material=SolidMaterial(fill=(1, 2, 3)),
+        edge_classes=(("outline", "outline", "outline"),),
+        edge_styles={"outline": MeshEdgeStyle(color=(1, 2, 3))},
+    )
+    scene.add(mesh)
+    original = cache.collect(scene, frame)
+    mesh.edge_styles["outline"] = MeshEdgeStyle(color=(4, 5, 6))
+    changed = cache.collect(scene, frame)
+    assert changed == CpuRenderer3D().collect_packets(scene, frame)
+    assert original[0].face_edges[0][3].color == (1, 2, 3)
+    assert changed[0].face_edges[0][3].color == (4, 5, 6)
 
 @pytest.mark.parametrize("yaw,pitch,zoom", CAMERAS)
 def test_reference_pipeline_draws_exactly_what_the_python_path_draws(context, mixed_scene, yaw, pitch, zoom) -> None:
@@ -179,6 +271,7 @@ def test_launcher_accepts_the_julia_flags() -> None:
     assert launcher.parse_args(["--julia-pipeline"]).julia_threads is None
     args = launcher.parse_args(["--julia-pipeline", "--julia-threads", "4"])
     assert args.julia_pipeline and args.julia_threads == 4
+    assert launcher.parse_args(["--julia-pipeline", "--julia-static-cache"]).julia_static_cache
 
 
 @pytest.mark.parametrize(
@@ -186,6 +279,8 @@ def test_launcher_accepts_the_julia_flags() -> None:
     (
         ["--julia-threads", "4"],
         ["--julia-pipeline", "--julia-threads", "0"],
+        ["--julia-static-cache"],
+        ["--julia-pipeline", "--julia-static-cache", "--legacy-mesh-edges"],
         ["--julia-pipeline", "--taichi-exact-tests"],
         ["--julia-pipeline", "--taichi-projection"],
         ["--julia-pipeline", "--taichi-broad-phase"],
@@ -199,14 +294,16 @@ def test_launcher_rejects_invalid_julia_combinations(argv) -> None:
         launcher.parse_args(argv)
 
 
-def test_launcher_hands_the_julia_backend_to_the_ui(monkeypatch) -> None:
+@pytest.mark.parametrize("cache_static", [False, True])
+def test_launcher_hands_the_julia_backend_to_the_ui(monkeypatch, cache_static) -> None:
     backend = SimpleNamespace(thread_count=3)
     seen: dict[str, object] = {}
     titles: list[str] = []
     context = SimpleNamespace(viewport=SimpleNamespace(initialize=lambda **kwargs: titles.append(kwargs["title"])), running=False)
 
-    def create(threads: int):
+    def create(threads: int, *, cache_static: bool = False):
         seen["threads"] = threads
+        seen["cache_static"] = cache_static
         return backend
 
     def build_ui(_context, **kwargs):
@@ -216,7 +313,11 @@ def test_launcher_hands_the_julia_backend_to_the_ui(monkeypatch) -> None:
     monkeypatch.setattr(launcher.dcg, "Context", lambda: context)
     monkeypatch.setattr(launcher, "create_julia_pipeline", create)
     monkeypatch.setattr(launcher, "build_ui", build_ui)
-    launcher.main(argv=["--julia-pipeline", "--julia-threads", "3"])
+    argv = ["--julia-pipeline", "--julia-threads", "3"]
+    if cache_static:
+        argv.append("--julia-static-cache")
+    launcher.main(argv=argv)
+    assert seen["cache_static"] is cache_static
 
     assert seen["threads"] == 3
     assert seen["pipeline_backend"] is backend

@@ -67,6 +67,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Julia threads (requires --julia-pipeline; default: 1)",
     )
     parser.add_argument(
+        "--julia-static-cache",
+        action="store_true",
+        help="experimentally reuse unchanged Julia scene inputs (requires --julia-pipeline)",
+    )
+    parser.add_argument(
         "--no-reuse-camera-transforms",
         action="store_true",
         help="use repeated world-to-camera transforms for projection comparison",
@@ -94,6 +99,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error("--julia-threads requires --julia-pipeline")
         if args.julia_threads < 1:
             parser.error("--julia-threads must be positive")
+    if args.julia_static_cache and not args.julia_pipeline:
+        parser.error("--julia-static-cache requires --julia-pipeline")
+    if args.julia_static_cache and args.legacy_mesh_edges:
+        parser.error("--julia-static-cache cannot be combined with --legacy-mesh-edges")
     if args.julia_pipeline:
         if cpu_stage_selected or args.taichi_vulkan_float32 or args.taichi_cpu_threads is not None:
             parser.error("--julia-pipeline cannot be combined with Taichi options; each runs in its own environment")
@@ -102,12 +111,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def create_julia_pipeline(threads: int) -> JuliaRenderPipeline:
+def create_julia_pipeline(threads: int, *, cache_static: bool = False) -> JuliaRenderPipeline:
     """Start the Julia backend, turning any startup failure into a short message instead of a traceback."""
     from Animation.ported_demos.julia_pipeline_backend import JuliaRenderPipeline, JuliaUnavailableError
 
     try:
-        backend = JuliaRenderPipeline(threads=threads)
+        if cache_static:
+            backend = JuliaRenderPipeline(threads=threads, cache_static=True)
+        else:
+            backend = JuliaRenderPipeline(threads=threads)
     except JuliaUnavailableError as error:
         raise SystemExit(f"Cannot start the Julia pipeline: {error}") from error
     print(
@@ -167,7 +179,10 @@ def main(
     args = parse_args(argv)
     pipeline_backend = None
     if args.julia_pipeline:
-        pipeline_backend = create_julia_pipeline(args.julia_threads or 1)
+        if args.julia_static_cache:
+            pipeline_backend = create_julia_pipeline(args.julia_threads or 1, cache_static=True)
+        else:
+            pipeline_backend = create_julia_pipeline(args.julia_threads or 1)
         title += f" - Julia pipeline ({pipeline_backend.thread_count} thread(s))"
     cpu_threads = args.taichi_cpu_threads if args.taichi_cpu_threads is not None else 1
     cpu_stages_selected = (

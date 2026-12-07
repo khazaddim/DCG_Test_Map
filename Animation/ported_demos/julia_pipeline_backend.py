@@ -38,8 +38,9 @@ from Animation.draw_in_window_3d_framework.renderer import (
 )
 from Animation.draw_in_window_3d_framework.scene import (
     AnimationProjection, FrameContext, ImageMaterial, LineRenderLayer, OverlapDepthSorter,
-    ProjectedRenderEntry, SortStats, StageBackendStats, WorldRenderPacket,
+    ProjectedRenderEntry, Scene3D, SortStats, StageBackendStats, WorldRenderPacket,
 )
+from Animation.ported_demos.julia_static_cache import StaticPacketCache
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 JULIA_PROJECT_DIR = REPO_ROOT / "julia"
@@ -346,7 +347,9 @@ def reference_pipeline(
 class JuliaRenderPipeline:
     """`PipelineBackend` implementation backed by the `DcgRenderPipeline` Julia package."""
 
-    def __init__(self, *, threads: int = 1, debug_camera_points: bool = False) -> None:
+    def __init__(
+        self, *, threads: int = 1, debug_camera_points: bool = False, cache_static: bool = False,
+    ) -> None:
         if threads < 1:
             raise ValueError("threads must be at least 1")
         self.requested_threads = threads
@@ -359,6 +362,11 @@ class JuliaRenderPipeline:
         self.compatibility_warning: str | None = None
         self.thread_count = 0
         self.packer = FramePacker()
+        self.static_cache = StaticPacketCache() if cache_static else None
+        self._collected_packets: tuple[WorldRenderPacket, ...] | None = None
+        self._cached_static_packets: tuple[WorldRenderPacket | None, ...] | None = None
+        self._cached_packed: PackedFrame | None = None
+        self._cached_coplanar: bool | None = None
         self._jl: Any = None
         self._render: Any = None
         self._workspace: Any = None
@@ -400,6 +408,76 @@ class JuliaRenderPipeline:
             and sorter.broad_phase_backend is None
         )
 
+    def collect_packets(
+        self, renderer: CpuRenderer3D, scene: Scene3D, frame: FrameContext,
+    ) -> tuple[WorldRenderPacket, ...]:
+        if self.static_cache is None:
+            return tuple(renderer._collect_packets(scene, frame))
+        self._collected_packets = self.static_cache.collect(scene, frame)
+        return self._collected_packets
+
+    def _pack(
+        self, renderer: CpuRenderer3D, packets: Sequence[WorldRenderPacket], frame: FrameContext,
+    ) -> PackedFrame:
+        cache = self.static_cache
+        if cache is None or packets is not self._collected_packets or renderer.legacy_mesh_edges:
+            return self.packer.pack(renderer, packets, frame)
+        mask = cache.static_mask
+        static = tuple(packet if is_static else None for packet, is_static in zip(packets, mask))
+        dynamic_indices = [index for index, is_static in enumerate(mask) if not is_static]
+        sorter = renderer.sorter
+        assert isinstance(sorter, OverlapDepthSorter)
+        previous = self._cached_static_packets
+        reusable = (
+            previous is not None
+            and len(previous) == len(static)
+            and all(old is new for old, new in zip(previous, static))
+            and self._cached_coplanar == sorter.use_coplanar_edge_filter
+            and self._cached_packed is not None
+            and not any(packets[index].face_edges for index in dynamic_indices)
+        )
+        if reusable:
+            packed = self._cached_packed
+            assert packed is not None
+            dynamic = self.packer.pack(renderer, [packets[index] for index in dynamic_indices], frame)
+            old_rows = packed.pkt_i[dynamic_indices]
+            compatible = np.array_equal(old_rows[:, (0, 3, 5, 7)], dynamic.pkt_i[:, (0, 3, 5, 7)])
+            if compatible:
+                for start_col, count_col, destination, source in (
+                    (2, 3, packed.verts, dynamic.verts),
+                    (6, 7, packed.pre_screen, dynamic.pre_screen),
+                ):
+                    source_start = 0
+                    group_start = group_count = 0
+                    for row in old_rows:
+                        start, count = int(row[start_col]), int(row[count_col])
+                        if not count:
+                            continue
+                        if group_count and start != group_start + group_count:
+                            destination[group_start:group_start + group_count] = source[source_start:source_start + group_count]
+                            source_start += group_count
+                            group_count = 0
+                        if not group_count:
+                            group_start = start
+                        group_count += count
+                    if group_count:
+                        destination[group_start:group_start + group_count] = source[source_start:source_start + group_count]
+                rows = dynamic.pkt_i.copy()
+                rows[:, (2, 4, 6)] = old_rows[:, (2, 4, 6)]
+                packed.pkt_i[dynamic_indices] = rows
+                packed.pkt_f[dynamic_indices] = dynamic.pkt_f
+                packed.frame = dynamic.frame
+                packed.python_entries = {
+                    dynamic_indices[index]: replace(entry, stable_index=dynamic_indices[index])
+                    for index, entry in dynamic.python_entries.items()
+                }
+                return packed
+        packed = self.packer.pack(renderer, packets, frame)
+        self._cached_static_packets = static
+        self._cached_coplanar = sorter.use_coplanar_edge_filter
+        self._cached_packed = packed
+        return packed
+
     def run(
         self, renderer: CpuRenderer3D, packets: Sequence[WorldRenderPacket], frame: FrameContext,
     ) -> PipelineOutput | None:
@@ -411,7 +489,7 @@ class JuliaRenderPipeline:
                 "(calls from other threads can deadlock the Julia scheduler)"
             )
         started = perf_counter_ns()
-        packed = self.packer.pack(renderer, packets, frame)
+        packed = self._pack(renderer, packets, frame)
         packed_ns = perf_counter_ns() - started
         if packets:
             called = perf_counter_ns()

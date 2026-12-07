@@ -156,6 +156,44 @@ Launch the interactive profiler with the Julia pipeline (any `*_hot_reload_profi
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --julia-pipeline --julia-threads 8
 ```
 
+To try the experimental static input cache, add `--julia-static-cache`:
+
+```powershell
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --julia-pipeline --julia-static-cache
+```
+
+The cache detects edits to supported built-in objects automatically; changed
+objects, billboards, and unsupported objects are collected dynamically. It
+reuses packed buffers when the dynamic geometry has a compatible layout and
+otherwise repacks. The option requires `--julia-pipeline` and cannot be combined
+with `--legacy-mesh-edges`. Camera projection, sorting, output reconstruction,
+and node creation still occur on each rebuild.
+
+Compare matching headless motion workloads by running these sequentially:
+
+```powershell
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\benchmark_julia_pipeline.py --mode julia --case hillside-town --case town --samples 10 --warmups 3 --julia-threads 1 --motion --output profiling-output\julia-motion-uncached.json
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\benchmark_julia_pipeline.py --mode julia --case hillside-town --case town --samples 10 --warmups 3 --julia-threads 1 --motion --julia-static-cache --output profiling-output\julia-motion-cached.json
+```
+
+The motion sequence moves the avatar and rotates the camera; each measured
+configuration is checked against an independently collected Python reference
+outside the timed interval. These are headless rebuild timings, not FPS. Use
+new output filenames for repeated runs; the benchmark refuses to overwrite.
+
+On one local comparison (Python 3.14.0, Julia 1.13.4, one Julia thread, 10
+samples after three warmups), median rebuild times were:
+
+| World | Uncached | Cached | Reduction |
+|---|---:|---:|---:|
+| Town (1,068 packets) | 41.18 ms | 30.02 ms | 27% |
+| Hillside town (445 packets) | 16.96 ms | 14.72 ms | 13% |
+
+Both runs passed parity. These measurements used a working tree with this
+experiment applied and are not an interactive FPS measurement. Other repeated
+runs varied substantially, so they are illustrative rather than a performance
+guarantee. Julia 1.13.4 is outside juliacall's supported range described above.
+
 `--julia-pipeline` conflicts with every `--taichi-*` option and with `--no-reuse-camera-transforms`;
 `--julia-threads` needs `--julia-pipeline` and a value of at least 1. The profiling panel shows a Julia block
 (thread count, Julia and Python packet counts, pack, Julia and unpack time, init and first-call time) or, after

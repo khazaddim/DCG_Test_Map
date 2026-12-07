@@ -389,7 +389,11 @@ class CpuRenderer3D:
         )
 
     def collect_packets(self, scene: Scene3D, frame: FrameContext) -> tuple[WorldRenderPacket, ...]:
-        packets = tuple(self._collect_packets(scene, frame))
+        collector = getattr(self.pipeline_backend, "collect_packets", None)
+        if collector is not None and not self.legacy_mesh_edges:
+            packets = collector(self, scene, frame)
+        else:
+            packets = tuple(self._collect_packets(scene, frame))
         if self.legacy_mesh_edges:
             return self._expand_legacy_mesh_edges(packets)
         return packets

@@ -7,7 +7,7 @@ thread count. Run it once per thread count, then combine reports with `merge_pip
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 import os
 from pathlib import Path
@@ -41,13 +41,42 @@ from Animation.ported_demos.julia_pipeline_parity import compare_outputs
 DEFAULT_CASES = ("temple-default", "temple-wide", "sparse-100", "dense-128", "clipping-16")
 
 
-def _run_workload(workload: Workload, backend: JuliaRenderPipeline | None, samples: int, warmups: int) -> dict:
+def _run_workload(
+    workload: Workload, backend: JuliaRenderPipeline | None, samples: int, warmups: int, motion: bool,
+) -> dict:
     renderer = CpuRenderer3D(OverlapDepthSorter(), pipeline_backend=backend)
+    if motion and workload.avatar is None:
+        raise ValueError(f"{workload.name}: motion requires a workload with an avatar")
+    original_center = workload.avatar.center if workload.avatar is not None else None
+
+    def camera_for(step: int):
+        if not motion:
+            return workload.camera
+        assert workload.avatar is not None and original_center is not None
+        workload.avatar.center = (original_center[0] + step, original_center[1], original_center[2])
+        return replace(workload.camera, yaw_deg=workload.camera.yaw_deg + step * 2.0)
+
+    def verify(camera):
+        current_frame = FrameContext(camera, workload.viewport)
+        current_packets = renderer.collect_packets(workload.scene, current_frame)
+        reference_renderer = CpuRenderer3D(OverlapDepthSorter())
+        reference_packets = reference_renderer.collect_packets(workload.scene, current_frame)
+        expected = reference_pipeline(reference_renderer, reference_packets, current_frame)
+        assert backend is not None
+        actual = backend.run(renderer, current_packets, current_frame)
+        if actual is None:
+            raise RuntimeError(f"{workload.name}: the Julia backend declined the frame")
+        problems = compare_outputs(expected, actual, check_camera_points=False)
+        if problems:
+            raise RuntimeError(f"{workload.name}: Julia output differs from Python: {problems[:3]}")
+
     frame = FrameContext(workload.camera, workload.viewport)
     packets = renderer.collect_packets(workload.scene, frame)
     parity = "reference"
     if backend is not None:
-        expected = reference_pipeline(renderer, packets, frame)
+        reference_renderer = CpuRenderer3D(OverlapDepthSorter())
+        reference_packets = reference_renderer.collect_packets(workload.scene, frame)
+        expected = reference_pipeline(reference_renderer, reference_packets, frame)
         actual = backend.run(renderer, packets, frame)
         if actual is None:
             raise RuntimeError(f"{workload.name}: the Julia backend declined the frame")
@@ -62,11 +91,12 @@ def _run_workload(workload: Workload, backend: JuliaRenderPipeline | None, sampl
     try:
         renderer.render(context, publisher.back_layer, workload.scene, workload.camera, workload.viewport)
         publisher.publish_back_layer()
-        for _ in range(warmups):
+        for step in range(warmups):
+            camera = camera_for(step)
             timing = StageMeasurements()
             timing.measure("back_layer_cleanup", publisher.prepare_back_layer)
             renderer.render(
-                context, publisher.back_layer, workload.scene, workload.camera, workload.viewport,
+                context, publisher.back_layer, workload.scene, camera, workload.viewport,
                 measurements=timing,
             )
             timing.measure("publication_cleanup", publisher.publish_back_layer)
@@ -75,11 +105,14 @@ def _run_workload(workload: Workload, backend: JuliaRenderPipeline | None, sampl
         raw_samples = []
         bridge_samples = []
         last_stats = None
-        for _ in range(samples):
+        for sample in range(samples):
+            camera = camera_for(warmups + sample)
+            if motion and backend is not None:
+                verify(camera)
             timing = StageMeasurements()
             timing.measure("back_layer_cleanup", publisher.prepare_back_layer)
             last_stats = renderer.render(
-                context, publisher.back_layer, workload.scene, workload.camera, workload.viewport,
+                context, publisher.back_layer, workload.scene, camera, workload.viewport,
                 measurements=timing,
             )
             timing.measure("publication_cleanup", publisher.publish_back_layer)
@@ -91,6 +124,8 @@ def _run_workload(workload: Workload, backend: JuliaRenderPipeline | None, sampl
             raise RuntimeError(f"{workload.name}: Julia pipeline fell back: {renderer.pipeline_fallback_reason}")
     finally:
         parent.delete_item()
+        if workload.avatar is not None and original_center is not None:
+            workload.avatar.center = original_center
 
     durations = {
         stage: [sample[stage] for sample in raw_samples]
@@ -104,6 +139,7 @@ def _run_workload(workload: Workload, backend: JuliaRenderPipeline | None, sampl
         "accepted_edges": sort_stats.accepted_edge_count if sort_stats else 0,
         "cycle_detected": last_stats.cycle_detected,
         "parity": parity,
+        "motion": motion,
         "raw_samples_ns": raw_samples,
         "median_stage_ms": {stage: median(values) / 1e6 for stage, values in durations.items()},
         "projection": asdict(last_stats.projection_stats),
@@ -117,8 +153,11 @@ def _run_workload(workload: Workload, backend: JuliaRenderPipeline | None, sampl
     return result
 
 
-def _run_mode(mode: str, workloads: tuple[Workload, ...], samples: int, warmups: int, threads: int) -> dict:
-    backend = JuliaRenderPipeline(threads=threads) if mode != "python" else None
+def _run_mode(
+    mode: str, workloads: tuple[Workload, ...], samples: int, warmups: int, threads: int,
+    cache_static: bool, motion: bool,
+) -> dict:
+    backend = JuliaRenderPipeline(threads=threads, cache_static=cache_static) if mode != "python" else None
     result = {
         "threads": threads if backend is not None else None,
         "selected_stages": [] if backend is None else ["projection", "broad_phase", "exact_tests", "ordering", "line_occlusion"],
@@ -128,7 +167,7 @@ def _run_mode(mode: str, workloads: tuple[Workload, ...], samples: int, warmups:
         "workloads": {},
     }
     for workload in workloads:
-        result["workloads"][workload.name] = _run_workload(workload, backend, samples, warmups)
+        result["workloads"][workload.name] = _run_workload(workload, backend, samples, warmups, motion)
         if backend is not None:
             result["first_use_ns"] = backend.first_use_ns
     return result
@@ -139,6 +178,8 @@ def main() -> None:
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--julia-threads", type=int, default=1)
+    parser.add_argument("--julia-static-cache", action="store_true", help="enable experimental static input caching")
+    parser.add_argument("--motion", action="store_true", help="move the avatar and rotate the camera between rebuilds")
     parser.add_argument("--case", action="append", choices=(*DEFAULT_CASES, *WORLD_CASES))
     parser.add_argument("--mode", action="append", choices=("python", "julia"),
                         help="python baseline and/or the Julia pipeline (default: both)")
@@ -153,14 +194,21 @@ def main() -> None:
     selected = tuple(workload for workload in build_workloads() if workload.name in cases)
     if any(case in WORLD_CASES for case in cases):
         selected += build_world_workloads(cases)
+    if args.motion and any(workload.avatar is None for workload in selected):
+        parser.error("--motion requires workloads with an avatar")
     modes = args.mode or ["python", "julia"]
+    if args.julia_static_cache and "julia" not in modes:
+        parser.error("--julia-static-cache requires the julia mode")
 
     results = {}
     for mode in modes:
         name = "python" if mode == "python" else f"julia-{args.julia_threads}t"
         print(f"Running {name}", flush=True)
         try:
-            results[name] = _run_mode(mode, selected, args.samples, args.warmups, args.julia_threads)
+            results[name] = _run_mode(
+                mode, selected, args.samples, args.warmups, args.julia_threads,
+                args.julia_static_cache, args.motion,
+            )
         except JuliaUnavailableError as error:
             parser.error(str(error))
         for workload_name, result in results[name]["workloads"].items():
@@ -193,6 +241,8 @@ def main() -> None:
         "package_versions": versions,
         "samples": args.samples,
         "warmups": args.warmups,
+        "julia_static_cache": args.julia_static_cache,
+        "motion": args.motion,
         "scope": "headless complete retained renderer rebuild through publication and cleanup",
         "mode_order": list(results),
         "modes": results,

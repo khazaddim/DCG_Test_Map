@@ -307,7 +307,7 @@ new workload.
 
 ## Accelerating demos on laptop
 
-Choose either command for each demo. Taichi uses all three CPU stages with up
+Choose one command for each demo. Taichi uses all three CPU stages with up
 to eight threads in `.venv-taichi`; Julia uses its full pipeline in the
 separate `.venv-julia`, with one thread by default. Run one at a time; close
 the current demo before starting another. See [Julia setup and results](JULIA_PIPELINE.md).
@@ -319,6 +319,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --julia-pipeline
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 # Julia 8 threads
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\town_hot_reload_profiling.py --julia-pipeline --julia-threads 8
 ```
@@ -330,7 +332,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --julia-pipeline
-
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 # Julia 8 threads
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --julia-pipeline  --julia-threads 8
 ```
@@ -342,6 +345,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\cave_hot_reload_profiling.py --julia-pipeline
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\cave_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 ```
 
 **Complex Cave**
@@ -351,6 +356,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\complex_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\complex_cave_hot_reload_profiling.py --julia-pipeline
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\complex_cave_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 ```
 
 **Trippy Cave**
@@ -360,6 +367,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\trippy_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\trippy_cave_hot_reload_profiling.py --julia-pipeline
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\trippy_cave_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 ```
 
 **Volcano Cave**
@@ -369,6 +378,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\volcano_cave_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\volcano_cave_hot_reload_profiling.py --julia-pipeline
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\volcano_cave_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 ```
 
 **Frozen Temple**
@@ -378,6 +389,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\frozen_temple_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\frozen_temple_hot_reload_profiling.py --julia-pipeline
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\frozen_temple_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 ```
 
 **Organic Frozen Temple**
@@ -387,6 +400,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --julia-pipeline
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 # Julia 8 threads
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\organic_frozen_temple_hot_reload_profiling.py --julia-pipeline --julia-threads 8
 ```
@@ -398,6 +413,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --julia-pipeline
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 # Julia 8 threads
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\wizard_room_hot_reload_profiling.py --julia-pipeline --julia-threads 8
 ```
@@ -409,6 +426,8 @@ the current demo before starting another. See [Julia setup and results](JULIA_PI
 .\.venv-taichi\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --taichi-projection --taichi-broad-phase --taichi-exact-tests --taichi-cpu-threads 8
 # Julia
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --julia-pipeline
+# Julia with static cache
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 # Julia 8 threads
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\throne_room_hot_reload_profiling.py --julia-pipeline --julia-threads 8
 ```
@@ -417,6 +436,10 @@ Add `--julia-threads 8` to a Julia command to try eight threads instead;
 this is not necessarily faster, and Ctrl-C will not raise `KeyboardInterrupt`
 with multiple Julia threads, so close the window instead. Julia startup and
 first-frame compilation take a few seconds.
+
+Add `--julia-static-cache` to a Julia command to try the optional static scene
+cache. It cannot be combined with `--legacy-mesh-edges`; see
+[Julia cache commands and measurements](JULIA_PIPELINE.md#commands).
 
 Eight Taichi threads is a maximum thread count, not a guarantee of higher performance.
 Unsupported work and fallbacks still run in Python; check the profiling panel

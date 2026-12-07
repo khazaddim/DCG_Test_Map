@@ -267,7 +267,7 @@ class TriangleMesh3D:
                     )
 
     def _face_edge_templates(self) -> tuple[tuple[tuple[object, int, int, object], ...], ...]:
-        cache_key = (id(self.triangles), id(self.edge_classes), id(self.edge_styles), self.edges)
+        cache_key = (id(self.triangles), id(self.edge_classes), tuple(self.edge_styles.items()), self.edges)
         if self._face_edge_cache is not None and self._face_edge_cache[0] == cache_key:
             return self._face_edge_cache[1]
         mesh_id = id(self)

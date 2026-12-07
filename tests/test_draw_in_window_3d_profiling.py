@@ -11,7 +11,7 @@ import dearcygui as dcg
 import pytest
 
 from Animation.draw_in_window_3d_framework import (
-    AverageDepthSorter, CpuRenderer3D, DrawInWindow3D, Line3D, OverlapDepthSorter, RenderStats,
+    AverageDepthSorter, CpuRenderer3D, DrawInWindow3D, FrameContext, Line3D, OverlapDepthSorter, RenderStats,
     Scene3D, TerrainMode, TriangleMesh3D,
 )
 from Animation.draw_in_window_3d_framework.profiling import (
@@ -20,7 +20,7 @@ from Animation.draw_in_window_3d_framework.profiling import (
 from Animation.draw_in_window_3d_framework.profiling_panel import ProfilingPanel
 from Animation.draw_in_window_3d_framework.scene import StageBackendStats
 from Animation.ported_demos.benchmark_pipeline import build_fixture
-from Animation.ported_demos.julia_pipeline_backend import reference_pipeline
+from Animation.ported_demos.julia_pipeline_backend import JuliaRenderPipeline, reference_pipeline
 from Animation.ported_demos import town_hot_reload as host
 from Animation.ported_demos import town_hot_reload_profiling as profiling_host
 from Animation.ported_demos import open_room_hot_reload_world
@@ -651,6 +651,36 @@ def test_failed_reload_preserves_every_active_surface(monkeypatch, failure_stage
     assert controller.world_module.GRID_STEP == 5
     assert "candidate failed" in controller.reload_status.value
     assert controller.viewport.render_if_needed() is None
+    controller.viewport.delete_item()
+
+
+def test_static_packet_cache_preserves_failed_reload_and_replaces_successful_reload(monkeypatch) -> None:
+    monkeypatch.setattr(JuliaRenderPipeline, "_initialize", lambda self: None)
+    context = dcg.Context()
+    world = fresh_world()
+    controller = make_controller(context, world)
+    backend = JuliaRenderPipeline(cache_static=True)
+    renderer = CpuRenderer3D(pipeline_backend=backend)
+    frame = FrameContext(controller.viewport.camera, controller.viewport.viewport)
+    old_scene = controller.viewport.scene
+    before = renderer.collect_packets(old_scene, frame)
+    candidate = fresh_world()
+
+    def fail(_):
+        raise ValueError("candidate failed")
+
+    monkeypatch.setattr(host, "load_world_candidate", fail)
+    controller.reload_world()
+    after = renderer.collect_packets(controller.viewport.scene, frame)
+    assert controller.viewport.scene is old_scene
+    assert before[0] is after[0]
+
+    monkeypatch.setattr(host, "load_world_candidate", lambda _: candidate)
+    controller.reload_world()
+    assert controller.viewport.scene is not old_scene
+    renderer.collect_packets(controller.viewport.scene, frame)
+    assert backend.static_cache is not None
+    assert backend.static_cache._scene is controller.viewport.scene
     controller.viewport.delete_item()
 
 
