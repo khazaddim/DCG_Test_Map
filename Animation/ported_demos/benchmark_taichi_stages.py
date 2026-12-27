@@ -120,7 +120,10 @@ def build_workloads() -> tuple[Workload, ...]:
     return tuple(workloads)
 
 
-WORLD_CASES = ("throne-room", "town", "hillside-town", "complex-cave", "volcano-cave")
+WORLD_CASES = (
+    "throne-room", "town", "hillside-town", "cave", "complex-cave", "trippy-cave",
+    "volcano-cave", "frozen-temple", "organic-frozen-temple", "wizard-room",
+)
 _WORLD_TEXTURE_CONTEXTS: list = []
 
 
@@ -134,7 +137,8 @@ def build_world_workloads(names: Sequence[str] | None = None) -> tuple[Workload,
     for name in WORLD_CASES:
         if names is not None and name not in names:
             continue
-        scene, avatar = load_world(name.replace("-", "_"), context)
+        world_name = "open_room" if name == "wizard-room" else name.replace("-", "_")
+        scene, avatar = load_world(world_name, context)
         workloads.append(Workload(
             name, scene, Camera3D(avatar.center, 37.0, 35.0, 1.0), Viewport(900.0, 600.0),
             avatar,

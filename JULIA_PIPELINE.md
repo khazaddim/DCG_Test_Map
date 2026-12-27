@@ -162,12 +162,21 @@ To try the experimental static input cache, add `--julia-static-cache`:
 .\.venv-julia\Scripts\python.exe Animation\ported_demos\hillside_town_hot_reload_profiling.py --julia-pipeline --julia-static-cache
 ```
 
-The cache detects edits to supported built-in objects automatically; changed
-objects, billboards, and unsupported objects are collected dynamically. It
-reuses packed buffers when the dynamic geometry has a compatible layout and
-otherwise repacks. The option requires `--julia-pipeline` and cannot be combined
-with `--legacy-mesh-edges`. Camera projection, sorting, output reconstruction,
-and node creation still occur on each rebuild.
+The cache uses scene membership and supported built-in object change
+notifications instead of inspecting all static objects on every rebuild.
+Direct field assignments, including avatar movement and visibility changes,
+notify every containing scene. Mesh edge-style mappings created during mesh
+construction also notify on ordinary in-place edits. A changed cached object
+is collected dynamically thereafter. Unsupported objects, camera-dependent
+billboards, untrackable nested values, and externally assigned mutable
+edge-style mappings use a safe dynamic path. Custom scene subclasses and
+shallow-copied scenes with shared membership also use the dynamic path.
+
+The cache reuses packed buffers when the dynamic geometry has a compatible
+layout and otherwise repacks. The option requires `--julia-pipeline` and cannot
+be combined with `--legacy-mesh-edges`. Camera projection, sorting, output
+reconstruction, and node creation still occur on each rebuild. Viewport redraw
+invalidation is still required after application-side mutations.
 
 Compare matching headless motion workloads by running these sequentially:
 
@@ -181,18 +190,44 @@ configuration is checked against an independently collected Python reference
 outside the timed interval. These are headless rebuild timings, not FPS. Use
 new output filenames for repeated runs; the benchmark refuses to overwrite.
 
-On one local comparison (Python 3.14.0, Julia 1.13.4, one Julia thread, 10
-samples after three warmups), median rebuild times were:
+### Notification-cache demo comparison
 
-| World | Uncached | Cached | Reduction |
-|---|---:|---:|---:|
-| Town (1,068 packets) | 41.18 ms | 30.02 ms | 27% |
-| Hillside town (445 packets) | 16.96 ms | 14.72 ms | 13% |
+On December 6, 2026, the notification-based cache was compared with uncached
+Julia on the ten demo worlds, using Python 3.14.0, Julia 1.13.4, one Julia
+thread, a 900 x 600 viewport, ten samples after three warmups, and the camera
+and avatar motion workload. The sequential runs passed parity on every demo:
 
-Both runs passed parity. These measurements used a working tree with this
-experiment applied and are not an interactive FPS measurement. Other repeated
-runs varied substantially, so they are illustrative rather than a performance
-guarantee. Julia 1.13.4 is outside juliacall's supported range described above.
+| World | Packets | Uncached median | Cached median | Reduction |
+|---|---:|---:|---:|---:|
+| Town | 1,068 | 52.88 ms | 48.71 ms | 7.9% |
+| Hillside town | 445 | 32.22 ms | 14.71 ms | 54.4% |
+| Cave | 1,506 | 36.12 ms | 6.03 ms | 83.3% |
+| Complex cave | 2,760 | 53.72 ms | 16.56 ms | 69.2% |
+| Trippy cave | 4,786 | 81.57 ms | 31.55 ms | 61.3% |
+| Volcano cave | 6,196 | 149.66 ms | 90.36 ms | 39.6% |
+| Frozen temple | 5,224 | 84.10 ms | 25.63 ms | 69.5% |
+| Organic frozen temple | 5,504 | 88.47 ms | 28.59 ms | 67.7% |
+| Wizard room | 668 | 16.07 ms | 11.89 ms | 26.0% |
+| Throne room | 941 | 39.86 ms | 23.89 ms | 40.1% |
+
+For example, Volcano's median collection fell from 50.73 to 0.17 ms and
+packing from 19.20 to 0.18 ms; Organic Frozen Temple's collection fell from
+45.65 to 0.14 ms and packing from 16.43 to 0.18 ms. Reconstruction remained
+substantial (Volcano: 58.87 versus 63.40 ms). Other preliminary comparisons
+also improved all ten demos, but varied considerably; the Town reduction was
+40.3% and 43.1% in two earlier comparisons, versus 7.9% above. These headless
+rebuild timings are not interactive FPS or a guarantee of improvement. Julia
+1.13.4 is outside juliacall's supported range described above.
+
+The final raw reports are `profiling-output\julia-notify-verified-uncached-20261206.json`
+and `profiling-output\julia-notify-verified-cached-20261206.json` (gitignored).
+Reproduce the all-demo comparison with new output names; run the commands
+sequentially:
+
+```powershell
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\benchmark_julia_pipeline.py --mode julia --case town --case hillside-town --case cave --case complex-cave --case trippy-cave --case volcano-cave --case frozen-temple --case organic-frozen-temple --case wizard-room --case throne-room --samples 10 --warmups 3 --julia-threads 1 --motion --output profiling-output\julia-all-uncached.json
+.\.venv-julia\Scripts\python.exe Animation\ported_demos\benchmark_julia_pipeline.py --mode julia --case town --case hillside-town --case cave --case complex-cave --case trippy-cave --case volcano-cave --case frozen-temple --case organic-frozen-temple --case wizard-room --case throne-room --samples 10 --warmups 3 --julia-threads 1 --motion --julia-static-cache --output profiling-output\julia-all-cached.json
+```
 
 `--julia-pipeline` conflicts with every `--taichi-*` option and with `--no-reuse-camera-transforms`;
 `--julia-threads` needs `--julia-pipeline` and a value of at least 1. The profiling panel shows a Julia block

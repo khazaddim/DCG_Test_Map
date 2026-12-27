@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 import math
 from typing import Iterable, Mapping, Sequence
+import weakref
 
 from .math3d import Vec3, cross, dot, normalized, subtract
 from .scene import (
@@ -18,6 +20,7 @@ from .scene import (
     ScalarFieldMaterial,
     SolidMaterial,
     StreamFrameBuilder,
+    TrackedSceneObject,
     WorldRenderPacket,
 )
 
@@ -110,8 +113,71 @@ class MeshTriangle:
     source_id: int
 
 
+class _TrackedEdgeStyles(dict[str, MeshEdgeStyle | None]):
+    def __init__(
+        self, values: Mapping[str, MeshEdgeStyle | None], owner: TriangleMesh3D | None = None,
+    ) -> None:
+        super().__init__(values)
+        self._owner = weakref.ref(owner) if owner is not None else None
+
+    def __deepcopy__(self, memo: dict[int, object]) -> _TrackedEdgeStyles:
+        owner = self._owner() if self._owner is not None else None
+        copied_owner = memo.get(id(owner)) if owner is not None else None
+        result = _TrackedEdgeStyles({}, copied_owner if isinstance(copied_owner, TriangleMesh3D) else None)
+        memo[id(self)] = result
+        for key, value in self.items():
+            dict.__setitem__(result, copy.deepcopy(key, memo), copy.deepcopy(value, memo))
+        return result
+
+    def _changed(self) -> None:
+        owner = self._owner() if self._owner is not None else None
+        if owner is not None and owner.edge_styles is self:
+            owner._notify_scenes()
+
+    def __setitem__(self, key: str, value: MeshEdgeStyle | None) -> None:
+        super().__setitem__(key, value)
+        self._changed()
+
+    def __delitem__(self, key: str) -> None:
+        super().__delitem__(key)
+        self._changed()
+
+    def clear(self) -> None:
+        if self:
+            super().clear()
+            self._changed()
+
+    def pop(self, key: str, *default: MeshEdgeStyle | None) -> MeshEdgeStyle | None:
+        present = key in self
+        result = super().pop(key, *default)
+        if present:
+            self._changed()
+        return result
+
+    def popitem(self) -> tuple[str, MeshEdgeStyle | None]:
+        result = super().popitem()
+        self._changed()
+        return result
+
+    def setdefault(self, key: str, default: MeshEdgeStyle | None = None) -> MeshEdgeStyle | None:
+        if key in self:
+            return self[key]
+        self[key] = default
+        return default
+
+    def update(self, *args: object, **kwargs: MeshEdgeStyle | None) -> None:
+        try:
+            super().update(*args, **kwargs)
+        finally:
+            self._changed()
+
+    def __ior__(self, other: Mapping[str, MeshEdgeStyle | None]) -> _TrackedEdgeStyles:
+        self.update(other)
+        return self
+
+
 @dataclass
-class TriangleMesh3D:
+class TriangleMesh3D(TrackedSceneObject):
     """Explicit triangle-authored surface for roofs, ramps, and custom planar geometry.
 
     ``edge_classes`` optionally tags each triangle edge (edge ``i`` runs from
@@ -137,7 +203,7 @@ class TriangleMesh3D:
         self.vertices = tuple(self.vertices)
         self.triangles = tuple(tuple(triangle) for triangle in self.triangles)  # type: ignore[assignment]
         self.edge_classes = tuple(tuple(classes) for classes in self.edge_classes)  # type: ignore[assignment]
-        self.edge_styles = dict(self.edge_styles)
+        self.edge_styles = _TrackedEdgeStyles(self.edge_styles, self)
         if self.source_ids and len(self.source_ids) != len(self.triangles):
             raise ValueError("source_ids must contain one id per triangle")
         self._validate_indices()
@@ -487,7 +553,7 @@ class TetrahedralMesh3D:
 
 
 @dataclass
-class Polygon3D:
+class Polygon3D(TrackedSceneObject):
     """Single retained planar polygon for filled world patches or decals."""
 
     points: tuple[Vec3, ...]
@@ -508,7 +574,7 @@ class Polygon3D:
 
 
 @dataclass
-class GroundPlane3D:
+class GroundPlane3D(TrackedSceneObject):
     """Axis-aligned rectangular ground surface at one constant elevation."""
 
     bounds: tuple[float, float, float, float]
@@ -528,7 +594,7 @@ class GroundPlane3D:
 
 
 @dataclass
-class Line3D:
+class Line3D(TrackedSceneObject):
     """Single retained world-space line segment."""
 
     start: Vec3
@@ -548,7 +614,7 @@ class Line3D:
 
 
 @dataclass
-class Polyline3D:
+class Polyline3D(TrackedSceneObject):
     """Connected retained world-space path for borders, routes, and outlines."""
 
     points: tuple[Vec3, ...]
@@ -596,7 +662,7 @@ class Text3D:
 
 
 @dataclass
-class Box3D:
+class Box3D(TrackedSceneObject):
     """Axis-aligned prism; translucent face materials disable back-face culling."""
 
     center: Vec3

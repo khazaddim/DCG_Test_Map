@@ -364,7 +364,7 @@ class JuliaRenderPipeline:
         self.packer = FramePacker()
         self.static_cache = StaticPacketCache() if cache_static else None
         self._collected_packets: tuple[WorldRenderPacket, ...] | None = None
-        self._cached_static_packets: tuple[WorldRenderPacket | None, ...] | None = None
+        self._cached_layout_revision: int | None = None
         self._cached_packed: PackedFrame | None = None
         self._cached_coplanar: bool | None = None
         self._jl: Any = None
@@ -422,16 +422,11 @@ class JuliaRenderPipeline:
         cache = self.static_cache
         if cache is None or packets is not self._collected_packets or renderer.legacy_mesh_edges:
             return self.packer.pack(renderer, packets, frame)
-        mask = cache.static_mask
-        static = tuple(packet if is_static else None for packet, is_static in zip(packets, mask))
-        dynamic_indices = [index for index, is_static in enumerate(mask) if not is_static]
+        dynamic_indices = cache.dynamic_indices
         sorter = renderer.sorter
         assert isinstance(sorter, OverlapDepthSorter)
-        previous = self._cached_static_packets
         reusable = (
-            previous is not None
-            and len(previous) == len(static)
-            and all(old is new for old, new in zip(previous, static))
+            self._cached_layout_revision == cache.layout_revision
             and self._cached_coplanar == sorter.use_coplanar_edge_filter
             and self._cached_packed is not None
             and not any(packets[index].face_edges for index in dynamic_indices)
@@ -473,7 +468,7 @@ class JuliaRenderPipeline:
                 }
                 return packed
         packed = self.packer.pack(renderer, packets, frame)
-        self._cached_static_packets = static
+        self._cached_layout_revision = cache.layout_revision
         self._cached_coplanar = sorter.use_coplanar_edge_filter
         self._cached_packed = packed
         return packed

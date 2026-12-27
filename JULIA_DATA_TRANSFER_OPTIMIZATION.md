@@ -7,7 +7,7 @@ measurements and parity over avoiding copies at any cost.
 
 ## Current path and evidence
 
-1. The renderer collects `WorldRenderPacket` objects from the scene on every rebuild
+1. By default, the renderer collects `WorldRenderPacket` objects from the scene on every rebuild
    ([`renderer.py`](Animation/draw_in_window_3d_framework/renderer.py#L245),
    [`scene.py`](Animation/draw_in_window_3d_framework/scene.py#L187)).
 2. `FramePacker.pack` creates Python lists and then NumPy arrays for packet
@@ -47,7 +47,10 @@ Python-to-Julia call overhead. Details and other workloads are in
 
 An experimental implementation is available with `--julia-static-cache`; see
 [the launch and benchmark commands](JULIA_PIPELINE.md#commands). The sketch
-below explains the broader design considerations, not its literal API.
+below explains the broader design considerations, not its literal API. The
+implementation uses scene and supported-object change notifications to avoid
+rechecking all static objects; values that cannot be tracked safely remain
+dynamic.
 
 **Hypothesis:** Most town geometry does not change when the camera rotates.
 Avoiding repeated packet construction and packing for that subset may save
@@ -82,8 +85,8 @@ Design considerations:
 - Scene generation is a useful *reload* invalidation signal, but it is not a
   complete mutation version: objects can move or change visibility/materials
   without a reload, and the renderer currently does not receive that generation.
-  Add a reliable revision/dirty contract or cache only objects explicitly
-  declared immutable. Do not rely on `id(scene)` alone.
+  The experimental cache therefore uses scene and object change tracking, with
+  dynamic fallback for untrackable values. Do not rely on `id(scene)` alone.
 - Preserve original packet order and stable indices, edge-key ownership and
   offsets, material flags, and `legacy_mesh_edges` behavior. Camera-dependent
   billboards, image/preprojected entries, streams, and other frame-dependent

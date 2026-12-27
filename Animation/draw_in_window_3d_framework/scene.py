@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from enum import Enum
 import heapq
 from time import perf_counter
 from typing import Any, Callable, Iterable, Literal, Protocol, Sequence, TypeAlias, runtime_checkable
+import weakref
 
 from .math3d import DEFAULT_LIGHT_DIRECTION, Camera3D, Color, Vec2, Vec3, Viewport, cross, dot, subtract
 from .profiling import StageMeasurements
@@ -254,6 +256,50 @@ class Renderable3D(Protocol):
         ...
 
 
+class TrackedSceneObject:
+    """Notify containing scenes when a public object field is assigned."""
+
+    def __copy__(self) -> TrackedSceneObject:
+        result = type(self).__new__(type(self))
+        result.__dict__.update((name, value) for name, value in self.__dict__.items() if name != "_scene_refs")
+        return result
+
+    def __deepcopy__(self, memo: dict[int, object]) -> TrackedSceneObject:
+        result = type(self).__new__(type(self))
+        memo[id(self)] = result
+        result.__dict__.update(
+            (name, copy.deepcopy(value, memo))
+            for name, value in self.__dict__.items() if name != "_scene_refs"
+        )
+        return result
+
+    def __setattr__(self, name: str, value: object) -> None:
+        object.__setattr__(self, name, value)
+        if not name.startswith("_"):
+            self._notify_scenes()
+
+    def __delattr__(self, name: str) -> None:
+        object.__delattr__(self, name)
+        if not name.startswith("_"):
+            self._notify_scenes()
+
+    def _notify_scenes(self) -> None:
+        for scene_ref in self.__dict__.get("_scene_refs", ()):
+            scene = scene_ref()
+            if scene is not None:
+                scene._object_changed(self)
+
+    def _attach_scene(self, scene: Scene3D) -> None:
+        refs = self.__dict__.setdefault("_scene_refs", [])
+        refs[:] = [ref for ref in refs if ref() is not None]
+        if not any(ref() is scene for ref in refs):
+            refs.append(weakref.ref(scene))
+
+    def _detach_scene(self, scene: Scene3D) -> None:
+        refs = self.__dict__.get("_scene_refs", [])
+        refs[:] = [ref for ref in refs if ref() is not None and ref() is not scene]
+
+
 @dataclass
 class Scene3D:
     """Retained container of visible 3D objects composed into one world scene."""
@@ -261,18 +307,88 @@ class Scene3D:
     background: ColorValue = (19, 24, 31)
     _objects: dict[int, Renderable3D] = field(default_factory=dict, init=False, repr=False)
     _next_object_id: int = field(default=1, init=False, repr=False)
+    _tracked_counts: dict[int, int] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _shared_membership: list[bool] = field(default_factory=lambda: [False], init=False, repr=False, compare=False)
+    structure_revision: int = field(default=0, init=False, compare=False)
+    object_revision: int = field(default=0, init=False, compare=False)
+
+    def __copy__(self) -> Scene3D:
+        result = type(self).__new__(type(self))
+        result.__dict__.update(self.__dict__)
+        result.__dict__["_change_listeners"] = []
+        self._shared_membership[0] = True
+        self._notify_change(None)
+        return result
+
+    def __deepcopy__(self, memo: dict[int, object]) -> Scene3D:
+        result = type(self).__new__(type(self))
+        memo[id(self)] = result
+        result.__dict__.update(
+            (name, copy.deepcopy(value, memo)) for name, value in self.__dict__.items()
+            if name not in {"_tracked_counts", "_change_listeners", "_shared_membership"}
+        )
+        result._tracked_counts = {}
+        result.__dict__["_change_listeners"] = []
+        result._shared_membership = [False]
+        for item in result._objects.values():
+            if isinstance(item, TrackedSceneObject):
+                key = id(item)
+                if key not in result._tracked_counts:
+                    item._attach_scene(result)
+                result._tracked_counts[key] = result._tracked_counts.get(key, 0) + 1
+        return result
+
+    @property
+    def _change_listeners(self) -> list[weakref.WeakMethod]:
+        return self.__dict__.setdefault("_change_listeners", [])
+
+    def _subscribe_changes(self, listener: Callable[[Renderable3D | None], None]) -> None:
+        self._change_listeners.append(weakref.WeakMethod(listener))
+
+    def _unsubscribe_changes(self, listener: Callable[[Renderable3D | None], None]) -> None:
+        self._change_listeners[:] = [
+            ref for ref in self._change_listeners if ref() is not None and ref() != listener
+        ]
+
+    def _notify_change(self, item: Renderable3D | None) -> None:
+        live = []
+        for ref in self._change_listeners:
+            listener = ref()
+            if listener is not None:
+                live.append(ref)
+                listener(item)
+        self._change_listeners[:] = live
+
+    def _object_changed(self, item: Renderable3D) -> None:
+        self.object_revision += 1
+        self._notify_change(item)
 
     def add(self, item: Renderable3D) -> ObjectHandle:
         handle = ObjectHandle(self._next_object_id)
         self._objects[handle.object_id] = item
         self._next_object_id += 1
+        if isinstance(item, TrackedSceneObject):
+            key = id(item)
+            if key not in self._tracked_counts:
+                item._attach_scene(self)
+            self._tracked_counts[key] = self._tracked_counts.get(key, 0) + 1
+        self.structure_revision += 1
+        self._notify_change(None)
         return handle
 
     def get(self, handle: ObjectHandle) -> Renderable3D:
         return self._objects[handle.object_id]
 
     def remove(self, handle: ObjectHandle) -> None:
-        del self._objects[handle.object_id]
+        item = self._objects.pop(handle.object_id)
+        if isinstance(item, TrackedSceneObject):
+            key = id(item)
+            self._tracked_counts[key] -= 1
+            if self._tracked_counts[key] == 0:
+                del self._tracked_counts[key]
+                item._detach_scene(self)
+        self.structure_revision += 1
+        self._notify_change(None)
 
     def update_object(self, handle: ObjectHandle, **changes: object) -> None:
         item = self.get(handle)
@@ -289,6 +405,9 @@ class Scene3D:
         for item in self._objects.values():
             if item.visible:
                 yield item
+
+    def iter_objects(self) -> Iterable[Renderable3D]:
+        return iter(self._objects.values())
 
     @property
     def object_count(self) -> int:
